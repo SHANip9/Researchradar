@@ -356,6 +356,7 @@ def evaluate_rag_response(
     query: str,
     response_text: str,
     context_chunks: list[dict[str, Any]],
+    tracker: RAGASEvaluator | None = None,
 ) -> dict[str, Any]:
     """Runs all four RAGAS-style proxy metrics and logs the composite score."""
     start = time.perf_counter()
@@ -425,5 +426,6 @@ def evaluate_rag_response(
         "evaluation_time_ms": round(elapsed, 1),
     }
 
-    ragas_tracker.log_evaluation(eval_result)
+    active_tracker = tracker if tracker is not None else ragas_tracker
+    active_tracker.log_evaluation(eval_result)
     return eval_result

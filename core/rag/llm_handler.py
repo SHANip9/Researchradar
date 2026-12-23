@@ -295,6 +295,119 @@ def call_gemini_text(
     return None, "", last_error
 
 
+def stream_llm_response(
+    system_prompt: str,
+    user_prompt: str,
+    context_chunks: list[dict],
+    conversation_history: str = "",
+):
+    """Yields text chunks from Google Gemini streaming API, then returns metadata dict.
+
+    If streaming fails before any text arrives or no key is configured, falls back
+    cleanly to the local passage-only offline fallback text.
+    """
+    load_dotenv(override=True)
+    api_key = os.getenv("GEMINI_API_KEY", GEMINI_API_KEY).strip()
+    primary_model = os.getenv("GEMINI_MODEL", GEMINI_MODEL).strip() or GEMINI_MODEL
+    use_vertexai = os.getenv("GEMINI_USE_VERTEXAI", str(GEMINI_USE_VERTEXAI)).strip().lower() == "true"
+
+    citations = _build_citations(context_chunks)
+    context_lines = [
+        f"[Source {idx + 1}: {c.get('paper_title', c.get('paper_name', 'Paper'))} | "
+        f"Page {c.get('page', 1)} | Section: {c.get('section', 'General')}]\n{c.get('text', '')}"
+        for idx, c in enumerate(context_chunks)
+    ]
+    full_context = "\n\n---\n\n".join(context_lines) if context_lines else "(No passages retrieved.)"
+    history_block = (
+        "RECENT CONVERSATION HISTORY (use only to resolve follow-up references; "
+        "all factual claims must still come from the context passages below):\n"
+        f"{conversation_history.strip()}\n\n"
+        if conversation_history and conversation_history.strip()
+        else ""
+    )
+    augmented_user_prompt = (
+        f"{history_block}"
+        f"CONTEXT FROM RESEARCH PAPERS:\n{full_context}\n\n"
+        f"USER REQUEST:\n{user_prompt}\n\n"
+        "INSTRUCTIONS:\n"
+        "1. Answer strictly from the research context above.\n"
+        "2. Cite evidence explicitly using (Paper: Title | Page: X).\n"
+        "3. If the context does not contain the answer, state explicitly that the "
+        "uploaded paper(s) do not contain information to address the request.\n"
+        "4. Do not invent numbers, metrics, benchmarks, or citations."
+    )
+
+    if has_gemini_api_key(api_key):
+        client = genai.Client(
+            vertexai=use_vertexai,
+            api_key=api_key,
+            http_options=types.HttpOptions(timeout=GEMINI_TIMEOUT_MS),
+        )
+        config = types.GenerateContentConfig(
+            system_instruction=system_prompt,
+            max_output_tokens=LLM_MAX_TOKENS,
+            temperature=LLM_TEMPERATURE,
+        )
+        last_error = "API request failed"
+        for model in _candidate_models(primary_model):
+            t0 = time.perf_counter()
+            emitted_any = False
+            collected: list[str] = []
+            try:
+                for chunk in client.models.generate_content_stream(
+                    model=model,
+                    contents=augmented_user_prompt,
+                    config=config,
+                ):
+                    piece = getattr(chunk, "text", None) or ""
+                    if piece:
+                        emitted_any = True
+                        collected.append(piece)
+                        yield piece
+                elapsed_ms = (time.perf_counter() - t0) * 1000
+                if emitted_any:
+                    metrics.record("llm_call", elapsed_ms, success=True, model=model, stream=True)
+                    log.info("Gemini stream succeeded (%s, %.1fms)", model, elapsed_ms)
+                    return {
+                        "content": "".join(collected).strip(),
+                        "citations": citations,
+                        "chunks": context_chunks,
+                        "is_fallback": False,
+                        "model": model,
+                    }
+                last_error = "empty response returned by the API"
+                metrics.record("llm_call", elapsed_ms, success=False, error=last_error, model=model)
+            except Exception as exc:
+                elapsed_ms = (time.perf_counter() - t0) * 1000
+                last_error = _format_api_error(exc, api_key=api_key)
+                log.warning("Gemini stream '%s' failed (%s).", model, last_error)
+                metrics.record("llm_call", elapsed_ms, success=False, error=last_error, model=model)
+                if emitted_any:
+                    return {
+                        "content": "".join(collected).strip(),
+                        "citations": citations,
+                        "chunks": context_chunks,
+                        "is_fallback": False,
+                        "model": model,
+                    }
+                if _is_auth_error(exc):
+                    break
+        reason = last_error
+    else:
+        reason = "no GEMINI_API_KEY is configured"
+
+    fallback_text = _format_offline_fallback(user_prompt, context_chunks, reason)
+    yield fallback_text
+    return {
+        "content": fallback_text,
+        "citations": citations,
+        "chunks": context_chunks,
+        "is_fallback": True,
+        "model": "Offline Fallback (retrieved passages only)",
+        "fallback_reason": reason,
+    }
+
+
 @timed
 def generate_llm_response(
     system_prompt: str,

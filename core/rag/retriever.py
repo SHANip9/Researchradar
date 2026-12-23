@@ -13,6 +13,7 @@ Architecture:
 
 import hashlib
 import re
+import threading
 import time
 from typing import Any
 
@@ -33,13 +34,15 @@ from core.ingestion.vector_store import get_all_chunks, semantic_query
 
 log = get_logger("retriever")
 
-# ─── BM25 Cache ──────────────────────────────────────────────
+# ─── BM25 Cache (thread-safe; stores model + chunks to avoid DB reloads) ─
 _bm25_cache: dict[str, dict[str, Any]] = {}
+_bm25_lock = threading.Lock()
 
 
 def clear_bm25_cache() -> None:
     """Clears the in-memory BM25 index cache (call after corpus changes)."""
-    _bm25_cache.clear()
+    with _bm25_lock:
+        _bm25_cache.clear()
     log.debug("BM25 cache cleared")
 
 
@@ -183,23 +186,24 @@ def _bm25_search_scored(
         for chunks with strictly positive lexical scores.
     """
     cache_key = paper_filter or "__all__"
-    all_chunks = get_all_chunks(paper_name=paper_filter)
-    valid = [c for c in all_chunks if c.get("text", "").strip()]
-    if not valid:
-        return []
-
-    sig = _corpus_signature(valid)
-    entry = _bm25_cache.get(cache_key)
-    if entry and entry.get("count") == len(valid) and entry.get("sig") == sig:
-        bm25 = entry["model"]
-    else:
+    with _bm25_lock:
+        entry = _bm25_cache.get(cache_key)
+    if entry is None:
+        all_chunks = get_all_chunks(paper_name=paper_filter, include_embeddings=False)
+        valid = [c for c in all_chunks if c.get("text", "").strip()]
+        if not valid:
+            return []
         corpus = [re.findall(r"\b\w+\b", c["text"].lower()) for c in valid]
         try:
-            bm25 = BM25Okapi(corpus)
-            _bm25_cache[cache_key] = {"model": bm25, "count": len(valid), "sig": sig}
+            model = BM25Okapi(corpus)
         except Exception as exc:
             log.warning("BM25 index build failed: %s", exc)
             return []
+        entry = {"model": model, "chunks": valid, "count": len(valid), "sig": _corpus_signature(valid)}
+        with _bm25_lock:
+            _bm25_cache[cache_key] = entry
+
+    bm25, valid = entry["model"], entry["chunks"]
 
     tokens = re.findall(r"\b\w+\b", query.lower())
     if not tokens:

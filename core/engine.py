@@ -64,6 +64,9 @@ def ingest_paper(pdf_path: str, paper_name: str, metadata: dict | None = None) -
         "section": c["section"],
     } for c in chunks]
 
+    # Build chunks & embeddings first, then remove stale chunks for this paper
+    # so re-uploading a shorter or edited version never leaves orphaned chunks.
+    _delete_by_paper(paper_name)
     upsert_chunks(
         ids=[c["id"] for c in chunks],
         documents=texts,

@@ -34,7 +34,12 @@ from core.evaluation.analytics import (
     compute_paper_stance,
 )
 from core.infra import security
-from core.ingestion.pdf_processor import chunk_document, detect_section, extract_pdf
+from core.ingestion.pdf_processor import (
+    chunk_document,
+    detect_heading_line,
+    detect_section,
+    extract_pdf,
+)
 from core.rag.reranker import rerank_candidates
 from core.rag.retriever import _corpus_signature, clear_bm25_cache, hybrid_search
 from memory.conversation import ConversationMemory
@@ -147,6 +152,28 @@ class TestChunkingAndOverlap(unittest.TestCase):
     def test_section_detection(self):
         self.assertEqual(detect_section("2. Methodology\nWe train a model."), "Methodology")
         self.assertEqual(detect_section("Body text only.", "Results"), "Results")
+        self.assertEqual(detect_heading_line("3. Proposed Methodology"), "Proposed Methodology")
+        self.assertEqual(detect_heading_line("IV. Experimental Setup"), "Experimental Setup")
+        self.assertIsNone(detect_heading_line("Results show that our model outperforms prior baselines."))
+        self.assertIsNone(detect_heading_line("Methodology is important because it shapes evaluation?"))
+
+    def test_chunk_document_splits_on_headings_without_cross_section_bleed(self):
+        page = (
+            "1. Introduction\n"
+            "Intro sentence one explaining the background problem.\n"
+            "3. Proposed Methodology\n"
+            "We construct a graph-backed retriever for multi-hop QA.\n"
+            "4. Experimental Setup\n"
+            "We evaluate on three public benchmarks with exact match."
+        )
+        chunks = chunk_document({1: page}, "headings.pdf", {"title": "Headings"})
+        self.assertEqual([c["section"] for c in chunks], [
+            "Introduction",
+            "Proposed Methodology",
+            "Experimental Setup",
+        ])
+        self.assertNotIn("Intro sentence", chunks[1]["text"])
+        self.assertNotIn("graph-backed retriever", chunks[2]["text"])
 
 
 class TestHybridRRFAndReranker(unittest.TestCase):
@@ -194,6 +221,28 @@ class TestHybridRRFAndReranker(unittest.TestCase):
             _corpus_signature([{"id": "a"}, {"id": "b"}]),
             _corpus_signature([{"id": "a"}, {"id": "c"}]),
         )
+
+    def test_bm25_cache_hit_skips_get_all_chunks(self):
+        sample_chunks = [
+            {"id": "c1", "text": "graph neural network retrieval", "paper_name": "p1.pdf", "paper_title": "P1", "page": 1, "section": "Abstract"},
+        ]
+        fake_sem = {
+            "ids": [["c1"]],
+            "documents": [[sample_chunks[0]["text"]]],
+            "metadatas": [[{"paper_name": "p1.pdf", "paper_title": "P1", "page": 1, "section": "Abstract"}]],
+            "distances": [[0.1]],
+        }
+        with (
+            patch("core.rag.retriever.embed_query", return_value=np.zeros(384)),
+            patch("core.rag.retriever.semantic_query", return_value=fake_sem),
+            patch("core.rag.retriever.get_all_chunks", return_value=sample_chunks) as mock_get_all,
+            patch("core.rag.reranker.get_cross_encoder", return_value=None),
+        ):
+            hybrid_search("graph retrieval", top_k=1)
+            hybrid_search("neural network", top_k=1)
+
+        self.assertEqual(mock_get_all.call_count, 1)
+        mock_get_all.assert_called_with(paper_name=None, include_embeddings=False)
 
 
 class TestOfflineAgentsAndMemory(unittest.TestCase):
@@ -251,6 +300,9 @@ class TestOfflineAgentsAndMemory(unittest.TestCase):
         prev_q = mem.get_last_user_query()
 
         self.assertEqual(_augment_followup_query("What are its limits?", prev_q), "What is GraphRAG? What are its limits?")
+        self.assertEqual(_augment_followup_query("Who wrote this?", prev_q), "What is GraphRAG? Who wrote this?")
+        four_word_unrelated = "Explain BM25 scoring math"
+        self.assertEqual(_augment_followup_query(four_word_unrelated, prev_q), four_word_unrelated)
         unrelated = "What is the melting point of titanium on Mars according to these papers?"
         self.assertEqual(_augment_followup_query(unrelated, prev_q), unrelated)
 
@@ -347,6 +399,79 @@ class TestRAGASAndAnalytics(unittest.TestCase):
         self.assertEqual(s["count"], 0)
         self.assertEqual(s["avg_ragas_score"], 0.0)
         self.assertEqual(s["high_faithfulness_rate"], 0.0)
+
+    def test_ingest_paper_deletes_before_upsert_and_skips_on_error(self):
+        from core.engine import ingest_paper
+
+        order = []
+        fake_chunks = [
+            {
+                "id": "p_1",
+                "text": "Sample text.",
+                "paper_name": "p.pdf",
+                "paper_title": "P",
+                "author_org": "Unknown",
+                "category": "General",
+                "page": 1,
+                "section": "Abstract",
+            }
+        ]
+        with (
+            patch("core.engine.extract_pdf", return_value={1: "Sample text."}),
+            patch("core.engine.chunk_document", return_value=fake_chunks),
+            patch("core.engine.embed_texts", return_value=np.zeros((1, 384))),
+            patch("core.engine._delete_by_paper", side_effect=lambda name: order.append(("delete", name))),
+            patch("core.engine.upsert_chunks", side_effect=lambda **kwargs: order.append(("upsert", kwargs["ids"]))),
+            patch("core.engine.clear_bm25_cache", side_effect=lambda: order.append(("clear_cache", None))),
+        ):
+            count = ingest_paper("dummy.pdf", "p.pdf")
+
+        self.assertEqual(count, 1)
+        self.assertEqual(order, [("delete", "p.pdf"), ("upsert", ["p_1"]), ("clear_cache", None)])
+
+        with (
+            patch("core.engine.extract_pdf", side_effect=ValueError("bad pdf")),
+            patch("core.engine._delete_by_paper") as mock_del,
+        ):
+            with self.assertRaises(ValueError):
+                ingest_paper("bad.pdf", "p.pdf")
+            mock_del.assert_not_called()
+
+    def test_router_strips_slash_command_for_eval_and_isolates_tracker(self):
+        custom_tracker = ragas_eval.RAGASEvaluator()
+        global_before = len(ragas_eval.ragas_tracker.history)
+        captured_eval_queries = []
+        sample_chunks = TestOfflineAgentsAndMemory.SAMPLE_CHUNKS
+
+        def fake_eval(q, ans, chunks, tracker=None):
+            captured_eval_queries.append(q)
+            res = {"ragas_score": 50.0, "query": q}
+            (tracker if tracker is not None else ragas_eval.ragas_tracker).log_evaluation(res)
+            return res
+
+        with (
+            patch("core.agents.workflow.agent.WorkflowAgent.run", return_value={
+                "content": "Workflow summary.",
+                "citations": [],
+                "chunks": sample_chunks,
+                "is_fallback": True,
+                "model": "offline",
+                "workflow_data": None,
+            }),
+            patch("core.agents.query_router.evaluate_rag_response", side_effect=fake_eval),
+        ):
+            routed = parse_and_route_query(
+                "/workflow model architecture",
+                "test.pdf",
+                ["test.pdf"],
+                eval_tracker=custom_tracker,
+                run_eval=True,
+            )
+
+        self.assertEqual(captured_eval_queries, ["model architecture"])
+        self.assertEqual(routed["eval_query"], "model architecture")
+        self.assertEqual(len(custom_tracker.history), 1)
+        self.assertEqual(len(ragas_eval.ragas_tracker.history), global_before)
 
     def test_ragas_handles_none_cross_score(self):
         chunks = [

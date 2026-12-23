@@ -93,7 +93,11 @@ def render_mermaid_interactive(mermaid_code: str, diagram_id: str, height: int =
     components.html(html_doc, height=height, scrolling=True)
 
 
-def render_workflow_card(workflow_data: dict[str, Any], key_prefix: str = "wf") -> None:
+def render_workflow_card(
+    workflow_data: dict[str, Any],
+    key_prefix: str = "wf",
+    on_select_evidence=None,
+) -> None:
     """Renders the full structured Workflow Intelligence panel inside chat."""
     graph = workflow_data.get("workflow", {})
     paper_id = sanitize_html(workflow_data.get("paper_id", "Paper"))
@@ -196,6 +200,30 @@ def render_workflow_card(workflow_data: dict[str, Any], key_prefix: str = "wf") 
             st.write(graph["objective"])
 
     if graph.get("nodes"):
+        if on_select_evidence is not None:
+            st.caption("Inspect node source passage in the Evidence panel:")
+            ev_map = {str(c.get("evidence_id", "")).upper(): c for c in chunks if c.get("evidence_id")}
+            node_list = graph["nodes"]
+            cols = st.columns(min(4, len(node_list)))
+            for n_idx, node in enumerate(node_list):
+                nid = node.get("id", f"N{n_idx + 1}")
+                nlabel = f"{nid}: {str(node.get('name', ''))[:16]}"
+                with cols[n_idx % len(cols)]:
+                    if st.button(nlabel, key=f"node_btn_{key_prefix}_{nid}", use_container_width=True):
+                        ev_ids = [str(e).upper() for e in node.get("evidence", [])]
+                        matched_chunk = next((ev_map[eid] for eid in ev_ids if eid in ev_map), None)
+                        if matched_chunk:
+                            on_select_evidence({
+                                "title": f"Node {nid} — {node.get('name', '')}",
+                                "paper": matched_chunk.get("paper_title", matched_chunk.get("paper_name", "")),
+                                "page": matched_chunk.get("page", 1),
+                                "section": matched_chunk.get("section", "General"),
+                                "sources": matched_chunk.get("sources", []),
+                                "score_label": f"Final: {matched_chunk.get('score_final', 0.0):.3f}" if matched_chunk.get("score_final") is not None else "",
+                                "status": f"Supported by {', '.join(ev_ids)}" if ev_ids else "Unverified",
+                                "text": matched_chunk.get("text", ""),
+                            })
+
         with st.expander("Component-wise Explanation", expanded=False):
             node_rows = [
                 {

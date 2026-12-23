@@ -143,8 +143,16 @@ class WorkflowAgent:
         papers_in_db: list[str] | None = None,
         cached_workflow: dict[str, Any] | None = None,
         conversation_history: str = "",
+        progress_callback=None,
     ) -> dict[str, Any]:
         """Executes the multi-stage evidence-grounded /workflow pipeline."""
+        def _report(msg: str) -> None:
+            if progress_callback is not None:
+                try:
+                    progress_callback(msg)
+                except Exception:
+                    pass
+
         clean_query = (query or "").strip() or "Generate the overall research methodology"
         available = papers_in_db or []
 
@@ -177,6 +185,7 @@ class WorkflowAgent:
         has_cache = bool(cached_workflow and cached_workflow.get("paper_id") == paper_id and cached_workflow.get("workflow"))
 
         # Stage 2: Intent Classification
+        _report("Classifying workflow intent...")
         intent_info = classify_intent(clean_query, has_cached_workflow=has_cache)
         action = intent_info.get("followup_action", "none")
 
@@ -185,6 +194,7 @@ class WorkflowAgent:
             return cls._explain_cached_node(intent_info.get("target_node_id", ""), cached_workflow, intent_info)
 
         # Stage 3 & 4: Query Planning + Section-Aware Hybrid Retrieval
+        _report("Planning targeted subqueries and retrieving evidence...")
         subqueries = generate_subqueries(clean_query, intent_info)
         chunks = build_workflow_context(clean_query, intent_info, subqueries, paper_id=paper_id, per_query_k=5)
         if not chunks:
@@ -199,6 +209,7 @@ class WorkflowAgent:
         figure_refs = detect_figure_references(chunks)
 
         # Stage 5: Structured JSON Extraction (or Follow-up Graph Edit)
+        _report("Extracting structured workflow JSON...")
         if action in {"simplify", "expand", "filter_stage"} and has_cache and cached_workflow is not None:
             # Merge previously verified evidence chunks with newly retrieved chunks
             existing_chunks = list(cached_workflow.get("chunks", []))
@@ -238,6 +249,7 @@ class WorkflowAgent:
             }
 
         # Stage 6: Graph Building + Evidence & Graph Validation + Bounded Self-Correction (<=2 retries)
+        _report("Validating graph structure and evidence links...")
         graph = normalize_graph(raw_graph, default_workflow_type=intent_info.get("intent", "METHODOLOGY"))
         report = validate_graph(graph, chunks, paper_id, intent_info)
         repair_attempts = 0
@@ -246,6 +258,7 @@ class WorkflowAgent:
             if report["valid"]:
                 break
             repair_attempts += 1
+            _report(f"Repairing unsupported items (attempt {attempt + 1}/{_MAX_REPAIR_RETRIES})...")
             log.info("Workflow validation found %d issue(s); repair attempt %d/%d", len(report["issues"]), attempt + 1, _MAX_REPAIR_RETRIES)
             chunks = merge_additional_evidence(chunks, report["issues"], paper_id, intent_info)
             repaired_raw, repaired_model, r_err = repair_structured_graph(
@@ -264,6 +277,8 @@ class WorkflowAgent:
             graph = prune_unsupported(graph, chunks, paper_id)
             report = validate_graph(graph, chunks, paper_id, intent_info)
             was_pruned = True
+
+        _report("Rendering Mermaid diagram...")
 
         topology = analyze_topology(graph)
         context_index = build_context_index(chunks)

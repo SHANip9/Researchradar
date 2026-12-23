@@ -117,22 +117,24 @@ def clear_all() -> None:
 
 
 # ─── Read Operations ──────────────────────────────────────────
-def get_all_chunks(paper_name: str | None = None) -> list[dict]:
+def get_all_chunks(
+    paper_name: str | None = None,
+    include_embeddings: bool = True,
+) -> list[dict]:
     """Retrieves chunks from ChromaDB, optionally filtered by paper.
 
     Args:
         paper_name: If provided, only chunks from this paper are returned.
-
-    Returns:
-        A list of chunk dicts with keys: ``id``, ``text``, ``paper_name``,
-        ``paper_title``, ``author_org``, ``category``, ``page``,
-        ``section``, ``embedding``.
+        include_embeddings: Set False for text/metadata-only callers (e.g., BM25).
     """
     collection = get_collection()
     if collection.count() == 0:
         return []
 
-    kwargs: dict = {"include": ["documents", "metadatas", "embeddings"]}
+    include_fields = ["documents", "metadatas"]
+    if include_embeddings:
+        include_fields.append("embeddings")
+    kwargs: dict = {"include": include_fields}
     if paper_name:
         kwargs["where"] = {"paper_name": paper_name}
 
@@ -143,7 +145,7 @@ def get_all_chunks(paper_name: str | None = None) -> list[dict]:
 
     raw_metas = res.get("metadatas")
     metas = raw_metas if raw_metas is not None else []
-    raw_embs = res.get("embeddings")
+    raw_embs = res.get("embeddings") if include_embeddings else None
     embeddings = raw_embs if raw_embs is not None else []
     raw_ids = res.get("ids")
     ids = raw_ids if raw_ids is not None else []
@@ -151,7 +153,7 @@ def get_all_chunks(paper_name: str | None = None) -> list[dict]:
     chunks: list[dict] = []
     for i in range(len(docs)):
         meta = metas[i] if i < len(metas) and isinstance(metas[i], dict) else {}
-        emb = embeddings[i] if i < len(embeddings) and embeddings[i] is not None else None
+        emb = embeddings[i] if include_embeddings and i < len(embeddings) and embeddings[i] is not None else None
         chunk_id = ids[i] if i < len(ids) else f"chunk_{i}"
         chunks.append({
             "id": chunk_id,

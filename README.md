@@ -23,14 +23,16 @@ ResearchRadar is a locally run Streamlit web application for indexing, searching
 
 | Feature | Description |
 | :--- | :--- |
-| **Validated PDF Ingestion** | Checks `.pdf` extension, `%PDF-` header bytes, non-empty size, `MAX_PDF_SIZE_MB` (default 50 MB), and `MAX_PDF_PAGES` (default 500 pages). |
-| **Hybrid Retrieval + RRF** | Dense cosine search (`all-MiniLM-L6-v2` + ChromaDB HNSW) and sparse `BM25Okapi` search merged via **Reciprocal Rank Fusion** (`k = 60`). |
-| **Cross-Encoder Re-ranking** | Re-scores fused candidates using `cross-encoder/ms-marco-TinyBERT-L-2-v2`. Falls back to the RRF fusion order if unavailable. |
-| **Role-Prompted Agents** | Single Google Gemini model (`gemini-3.5-flash-lite`, with fallback to `gemini-3.8-flash` / `gemini-3.5-flash` / `gemini-3.1-flash-lite`) invoked with role-specific prompts for `/debate`, `/compare`, `/summarize`, `/predict`, and default Q&A. |
-| **Multi-Stage `/workflow` Agent** | 7-stage evidence-grounded workflow engine: LLM intent classifier (9 intents), parallel multi-query decomposition, section-aware hybrid re-ranking + neighbor expansion, structured JSON extraction, directed graph builder & validator (bounded 2-retry self-correction), deterministic Python → Mermaid.js renderer (`Overview`/`Detailed`/`Evidence`/`JSON` tabs, `.mmd`/`.json`/`.svg`/`.png` downloads, fullscreen), and cached follow-ups (`simplify`, `expand`, `explain node N4`). |
-| **Conversation Memory** | Sliding window keeps the last 5 turns (answers truncated to 500 chars), sends history to Gemini, and augments short/referential follow-up queries for retrieval. |
-| **Paper Analysis Dashboard** | Heuristic tone distribution, section volume breakdown, reading-order tone trajectory, hedging/overclaiming/limitation/baseline counts, domain terms, session inquiry tracking, and cross-paper cosine similarity heatmap. |
-| **RAGAS-Style Proxy Evaluation** | Local monitoring metrics (proxy faithfulness, answer relevance, context precision, context recall) with claim-level overlap tables. |
+| **Validated PDF Ingestion** | Checks `.pdf` extension, `%PDF-` header bytes, non-empty size, `MAX_PDF_SIZE_MB` (default 50 MB), and `MAX_PDF_PAGES` (default 500 pages). Re-uploading a paper builds the new chunks and embeddings first, then deletes old chunks before upserting so no stale chunks remain. |
+| **Line-by-Line Section Chunking** | Strict standalone heading detection (including `Proposed Methodology`, `Proposed Model`, `Experimental Setup`, `Research Gap`, etc., while rejecting prose sentences like `"Results show that..."`). Starts a new chunk at every heading with no cross-section overlap bleed. |
+| **Hybrid Retrieval + Cached BM25** | Dense cosine search (`all-MiniLM-L6-v2` + ChromaDB HNSW) and sparse `BM25Okapi` search merged via **Reciprocal Rank Fusion** (`k = 60`). BM25 caches its index and chunk texts together (fetching without embeddings) under a lock and invalidates on write/delete/reset. |
+| **Cross-Encoder Re-ranking** | Re-scores fused candidates using `cross-encoder/ms-marco-TinyBERT-L-2-v2` (cached with `@st.cache_resource`). Falls back to the RRF fusion order if unavailable. |
+| **Streaming Q&A & Agents** | Single Google Gemini model (`gemini-3.5-flash-lite`, with fallback to `gemini-3.8-flash` / `gemini-3.5-flash` / `gemini-3.1-flash-lite`) streams normal Q&A answers live and powers `/debate`, `/compare`, `/summarize`, and `/predict`. |
+| **Multi-Stage `/workflow` Agent** | 7-stage evidence-grounded workflow engine with live `st.status` progress stages: LLM intent classifier (9 intents), parallel multi-query decomposition, section-aware hybrid re-ranking + neighbor expansion, structured JSON extraction, directed graph builder & validator (bounded 2-retry self-correction), deterministic Python → Mermaid.js renderer (`Overview`/`Detailed`/`Evidence`/`JSON` tabs, clickable node buttons, `.mmd`/`.json`/`.svg`/`.png` downloads, fullscreen), and cached follow-ups (`simplify`, `expand`, `explain node N4`). |
+| **3-Column Research Workspace** | Sidebar **Library** (upload, scope picker, delete, auto-eval toggle) | **Chat** (command buttons, streaming Q&A, clickable citations) | **Evidence Panel** (shows verbatim source passage, page, section, and channel on click). |
+| **Conversation Memory** | Sliding window keeps the last 5 turns (answers truncated to 500 chars), sends history to Gemini, and augments very short (`<= 3` words) or referential follow-up queries for retrieval without merging unrelated 4+ word questions. |
+| **Paper Analysis Dashboard** | Heuristic tone distribution, section volume breakdown, reading-order tone trajectory, hedging/overclaiming/limitation/baseline counts, domain terms, session inquiry tracking, and optional cross-paper cosine similarity heatmap. |
+| **Session-Scoped On-Demand Evals** | Dedicated **Evals** tab with per-session `RAGASEvaluator` isolation (`st.session_state.ragas_tracker`). Auto-eval is **off by default** for fast Q&A; run proxy evaluation on demand per response (slash commands are stripped before scoring). |
 | **System Health** | Tracks operation counts, error rate, uptime, and average latency per operation. |
 | **Offline Fallback Mode** | Returns only retrieved passages with paper/page/section citations when the Gemini API is unavailable. No fabricated metrics or synthetic diagrams. |
 
@@ -40,7 +42,7 @@ ResearchRadar is a locally run Streamlit web application for indexing, searching
 
 ```text
 Researchradar/
-├── app.py                        # Streamlit UI (Research Chat, Paper Analysis, System Health)
+├── app.py                        # Streamlit UI (Research | Paper Analysis | Evals | Health)
 ├── requirements.txt              # Dependencies (google-genai, streamlit, chromadb, etc.)
 ├── .env.example                  # Environment configuration template
 ├── .streamlit/
@@ -49,7 +51,7 @@ Researchradar/
 ├── core/
 │   ├── __init__.py               # Public package exports
 │   ├── config.py                 # Centralized settings & Gemini API key helper
-│   ├── engine.py                 # Ingestion & database management facade
+│   ├── engine.py                 # Ingestion (delete-before-upsert) & DB facade
 │   ├── ui.py                     # Minimal dark-theme CSS
 │   │
 │   ├── infra/                    # Cross-cutting infrastructure
@@ -60,23 +62,23 @@ Researchradar/
 │   │
 │   ├── ingestion/                # Document ingestion & storage
 │   │   ├── __init__.py
-│   │   ├── pdf_processor.py      # pdfplumber extraction, heuristic sections, 1000/150 overlap
+│   │   ├── pdf_processor.py      # pdfplumber extraction, line-by-line section headings, 1000/150 overlap
 │   │   ├── embedder.py           # all-MiniLM-L6-v2 singleton encoder (384-d)
-│   │   └── vector_store.py       # ChromaDB PersistentClient CRUD
+│   │   └── vector_store.py       # ChromaDB PersistentClient CRUD (optional include_embeddings)
 │   │
 │   ├── rag/                      # Hybrid retrieval & Gemini generation
 │   │   ├── __init__.py
-│   │   ├── retriever.py          # Dense ChromaDB + BM25Okapi + Reciprocal Rank Fusion (k=60)
+│   │   ├── retriever.py          # Dense ChromaDB + cached BM25Okapi + Reciprocal Rank Fusion (k=60)
 │   │   ├── reranker.py           # ms-marco-TinyBERT-L-2-v2 cross-encoder (RRF fallback)
-│   │   └── llm_handler.py        # Google Gemini API (google-genai) + passage-only offline fallback
+│   │   └── llm_handler.py        # Google Gemini API (streaming + non-streaming) & offline fallback
 │   │
 │   ├── agents/                   # Role-prompted agents & routing
 │   │   ├── __init__.py
 │   │   ├── plugins.py            # Debate, Comparison, Summary, Prediction agents
-│   │   ├── query_router.py       # Slash-command router, paper detection & follow-up augmentation
+│   │   ├── query_router.py       # Slash-command router, stripped eval_query, <=3-word follow-up rule
 │   │   └── workflow/             # 7-stage evidence-grounded /workflow intelligence agent
 │   │       ├── __init__.py
-│   │       ├── agent.py          # Orchestrator + bounded 2-retry repair loop
+│   │       ├── agent.py          # Orchestrator, progress callbacks & bounded 2-retry repair loop
 │   │       ├── intent_classifier.py
 │   │       ├── query_planner.py
 │   │       ├── section_ranker.py
@@ -86,14 +88,14 @@ Researchradar/
 │   │       ├── evidence_verifier.py
 │   │       ├── graph_validator.py
 │   │       ├── mermaid_generator.py
-│   │       ├── renderer.py       # Interactive Overview/Detailed/Evidence/JSON Streamlit UI
+│   │       ├── renderer.py       # Interactive card, clickable node evidence buttons & exports
 │   │       ├── schemas.py
 │   │       └── prompts.py
 │   │
 │   └── evaluation/               # Paper analytics & RAGAS-style evaluation
 │       ├── __init__.py
 │       ├── analytics.py          # Heuristic tone, rigor, section, concept & similarity metrics
-│       └── ragas_eval.py         # RAGAS-style proxy evaluation & session tracker
+│       └── ragas_eval.py         # RAGAS-style proxy evaluation (supports per-session tracker)
 │
 ├── memory/
 │   ├── __init__.py
@@ -101,7 +103,7 @@ Researchradar/
 │   └── workflow_cache.py         # Per-paper validated workflow JSON cache for follow-ups
 │
 ├── tests/
-│   ├── test_pipeline.py          # Unit & integration tests
+│   ├── test_pipeline.py          # Core unit & integration tests
 │   └── test_workflow_agent.py    # 7-stage /workflow agent tests
 │
 ├── docs/
@@ -150,16 +152,18 @@ streamlit run app.py
 
 Open `http://localhost:8501`.
 
-### Slash Commands
+### Slash Commands & Quick Buttons
+
+The **Research** tab provides one-click buttons (**Workflow**, **Motive**, **Summarize**, **Debate**, **Compare**, **Clear**) and supports typed commands:
 
 | Command | Purpose |
 | :--- | :--- |
 | `/debate <your stance>` | Argues the opposite stance using retrieved paper passages |
 | `/compare <A vs B>` | Contrasts methods, results, and trade-offs across topics or papers |
-| `/workflow <aspect>` | Reconstructs pipeline as a Mermaid flowchart and extracts reported tables |
+| `/workflow <aspect>` | Runs the 7-stage workflow agent with live progress and interactive Mermaid diagrams |
 | `/summarize [paper]` | Produces a structured summary of the paper |
 | `/predict <topic>` | Discusses documented limitations and plausible 3–5 year directions |
-| *Plain question* | Grounded Q&A with paper-and-page citations |
+| *Plain question* | Streams grounded Q&A with clickable citations synced to the Evidence Panel |
 
 ---
 
@@ -173,6 +177,8 @@ python -m unittest discover -s tests -v
 
 ## RAGAS-Style Proxy Evaluation
 
+Evaluation is **session-scoped** (`st.session_state.ragas_tracker`) and **off by default** during Q&A so answers return quickly. Click **Run proxy eval** on any response (or enable **Auto-run proxy evals** in the sidebar) to score the cleaned query (slash-command prefixes stripped):
+
 - **Faithfulness (proxy):** `0.65 * cross_encoder_relevance + 0.35 * word_overlap` per extracted claim (`word_overlap` alone if cross-encoder unavailable). Scores `>= 0.70` count as `1.0`, `>= 0.45` as `0.75`, otherwise `0.0`.
 - **Answer Relevance (proxy):** Embedding cosine similarity + cross-encoder relevance (when available) scaled by a short-answer length factor.
 - **Context Precision (proxy):** Average precision (`AP@K`) over retrieved chunks meeting relevance thresholds.
@@ -184,14 +190,15 @@ python -m unittest discover -s tests -v
 
 ## Limitations
 
+- **Single-user local prototype:** Chat history, workflow cache, and proxy evaluation logs are isolated per Streamlit session, but **all sessions share the same local ChromaDB paper database** (`data/chroma_db`). Add per-user storage isolation before multi-user hosting.
 - Only PDFs containing an extractable text layer are supported (scanned PDFs require OCR).
 - Multi-column reading order and inter-word spacing from `pdfplumber` are not guaranteed on tightly typeset PDFs.
 - Embedded PDF architecture figures are not parsed visually (text-only extraction; multimodal figure extraction is future work). The `/workflow` agent flags referenced figures when detected in text.
-- Section labels are heuristic and applied once per page.
+- Section heading detection is regex-based over extracted lines and works best on standard academic headings.
 - Dashboard indicators (tone, objectivity, rigor, composite score) are heuristic reading aids, not expert judgements.
 - Full answer generation requires internet access and a valid `GEMINI_API_KEY`.
 - Offline mode displays retrieved passages only and does not perform language-model reasoning.
-- Single-user local prototype; formal quantitative benchmarking (`Hit@k`, `MRR`, citation accuracy) is future work.
+- Formal quantitative benchmarking (`Recall@k`, `MRR`, citation accuracy, unanswerable refusal) and automated guardrails are future work.
 
 ---
 

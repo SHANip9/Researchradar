@@ -311,7 +311,7 @@ def compute_corpus_comparison() -> pd.DataFrame:
 
     records = []
     for p in papers:
-        p_chunks = get_all_chunks(paper_name=p)
+        p_chunks = get_all_chunks(paper_name=p, include_embeddings=False)
         profile = analyze_paper_bias(p, chunks=p_chunks)
         stance = compute_paper_stance(p, chunks=p_chunks)
         dom_stance = max(stance.items(), key=lambda x: x[1])[0] if stance else "N/A"

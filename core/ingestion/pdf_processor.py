@@ -1,11 +1,14 @@
 """
-core/pdf_processor.py — PDF Text Extraction & Semantic Chunking.
+core/ingestion/pdf_processor.py — PDF Text Extraction & Section-Aware Chunking.
 
 Handles the first stage of the indexing pipeline:
   1. Page-by-page text extraction via pdfplumber (with MAX_PDF_PAGES enforcement).
      Note: Reading order in multi-column layouts is not guaranteed.
-  2. Heuristic per-page academic section header detection (Abstract -> References).
-  3. Paragraph-aware sliding-window chunking with overlap between consecutive chunks.
+  2. Strict line-by-line academic heading detection (rejecting body sentences that
+     merely start with words like "Results show that...").
+  3. Section-boundary-aware chunking: starts a new chunk at each detected heading
+     and preserves up to CHUNK_OVERLAP characters between consecutive chunks inside
+     the same section.
 """
 
 import hashlib
@@ -19,32 +22,85 @@ from core.infra.security import validate_pdf_page_count
 
 log = get_logger("pdf_processor")
 
-# ─── Section Detection ────────────────────────────────────────
+# ─── Section Heading Detection (longest phrases first) ────────
 KNOWN_SECTIONS: list[str] = [
-    "Abstract", "Introduction", "Background", "Related Work",
-    "Methodology", "Methods", "System Architecture", "Approach",
-    "Experiments", "Evaluation", "Discussion", "Results",
-    "Limitations", "Conclusion", "Future Work", "References",
+    "Proposed Methodology",
+    "Proposed Framework",
+    "Proposed Architecture",
+    "Proposed Approach",
+    "Proposed Method",
+    "Proposed System",
+    "Proposed Model",
+    "System Architecture",
+    "Experimental Setup",
+    "Experimental Results",
+    "Data Preprocessing",
+    "Problem Statement",
+    "Research Gap",
+    "Related Work",
+    "Literature Survey",
+    "Future Work",
+    "Future Scope",
+    "Implementation",
+    "Contributions",
+    "Acknowledgements",
+    "Acknowledgments",
+    "Methodology",
+    "Introduction",
+    "Architecture",
+    "Experiments",
+    "Evaluation",
+    "Limitations",
+    "Discussion",
+    "Conclusion",
+    "Conclusions",
+    "Background",
+    "References",
+    "Abstract",
+    "Approach",
+    "Appendix",
+    "Overview",
+    "Methods",
+    "Results",
 ]
 
-_SECTION_PATTERN = re.compile(
-    r"^\s*(?:\d+(?:\.\d+)*\.?\s+)?(" + "|".join(KNOWN_SECTIONS) + r")\b",
-    re.IGNORECASE | re.MULTILINE,
+_SECTION_ALTERNATIVES = "|".join(re.escape(s) for s in sorted(KNOWN_SECTIONS, key=len, reverse=True))
+_HEADING_NUMBER = r"(?:(?:\d+(?:\.\d+)*\.?)|(?:[IVXLC]+\.))\s+"
+# Strict heading line: optional section number + known heading + optional short suffix/colon.
+# Rejects prose lines ending in '.' or '?' or long sentences (> 65 chars).
+_HEADING_LINE_RE = re.compile(
+    rf"^\s*(?:{_HEADING_NUMBER})?({_SECTION_ALTERNATIVES})(?:\s+(?:and|&|of)\s+[A-Za-z][A-Za-z\s\-]{{0,24}})?\s*:?\s*$",
+    re.IGNORECASE,
 )
+
+# Canonical normalization map for variant spellings
+_CANONICAL_SECTION_MAP: dict[str, str] = {
+    "conclusions": "Conclusion",
+    "acknowledgments": "Acknowledgements",
+}
+
+
+def detect_heading_line(line: str) -> str | None:
+    """Returns canonical section name if *line* is a standalone academic heading."""
+    cleaned = line.strip()
+    if not cleaned or len(cleaned) > 65:
+        return None
+    if cleaned.endswith(".") or cleaned.endswith("?"):
+        return None
+    match = _HEADING_LINE_RE.match(cleaned)
+    if not match:
+        return None
+    label = match.group(1).strip().title()
+    return _CANONICAL_SECTION_MAP.get(label.lower(), label)
 
 
 def detect_section(page_text: str, current_section: str = "Overview") -> str:
-    """Detects academic section headers within a page's text (heuristic, per page).
-
-    Args:
-        page_text: Raw text of a single PDF page.
-        current_section: The section label carried over from the previous page.
-
-    Returns:
-        The detected section name, or *current_section* if none found.
-    """
-    match = _SECTION_PATTERN.search(page_text)
-    return match.group(1).strip().title() if match else current_section
+    """Detects the first standalone academic heading within *page_text*."""
+    for line in page_text.splitlines():
+        heading = detect_heading_line(line)
+        if heading:
+            return heading
+    return current_section
 
 
 # ─── Text Extraction ─────────────────────────────────────────
@@ -53,15 +109,6 @@ def extract_pdf(pdf_path: str) -> dict[int, str]:
     """Extracts text page-by-page from a PDF file.
 
     Enforces ``MAX_PDF_PAGES`` before iterating over pages.
-
-    Args:
-        pdf_path: Filesystem path to the PDF.
-
-    Returns:
-        A dict mapping 1-based page numbers to their extracted text.
-
-    Raises:
-        ValidationError: If the PDF exceeds ``MAX_PDF_PAGES``.
     """
     pages: dict[int, str] = {}
     with pdfplumber.open(pdf_path) as pdf:
@@ -80,15 +127,42 @@ def extract_pdf(pdf_path: str) -> dict[int, str]:
 
 
 # ─── Chunking ─────────────────────────────────────────────────
-def _split_into_paragraphs(text: str) -> list[str]:
-    """Splits text into paragraphs with line- and sentence-level fallback."""
-    paras = [p.strip() for p in text.split("\n\n") if p.strip()]
-    if len(paras) <= 1:
-        paras = [p.strip() for p in text.split("\n") if p.strip()]
-    if len(paras) <= 1 and len(text) > CHUNK_SIZE:
-        sentences = re.split(r"(?<=[.!?])\s+", text)
-        return [s.strip() for s in sentences if s.strip()]
-    return paras
+def _split_into_segments_with_sections(
+    page_text: str,
+    start_section: str,
+) -> tuple[list[tuple[str, str, bool]], str]:
+    """Splits a page line-by-line into ``(section, text, starts_new_section)`` segments."""
+    segments: list[tuple[str, str, bool]] = []
+    current_sec = start_section
+    buffer: list[str] = []
+    pending_new_sec = False
+
+    def _flush_buffer() -> None:
+        nonlocal buffer, pending_new_sec
+        if not buffer:
+            return
+        body = "\n".join(buffer).strip()
+        if body:
+            segments.append((current_sec, body, pending_new_sec))
+        buffer = []
+        pending_new_sec = False
+
+    for raw_line in page_text.splitlines():
+        line = raw_line.strip()
+        if not line:
+            _flush_buffer()
+            continue
+        heading = detect_heading_line(line)
+        if heading:
+            _flush_buffer()
+            current_sec = heading
+            pending_new_sec = True
+            buffer.append(line)
+        else:
+            buffer.append(line)
+
+    _flush_buffer()
+    return segments, current_sec
 
 
 def _get_overlap_tail(text: str, overlap_chars: int) -> str:
@@ -136,11 +210,11 @@ def chunk_document(
     paper_name: str,
     metadata: dict | None = None,
 ) -> list[dict]:
-    """Splits extracted pages into semantically enriched overlapping chunks.
+    """Splits extracted pages into section-aligned overlapping chunks.
 
-    Uses a paragraph-aware sliding window of ``CHUNK_SIZE`` characters with
-    up to ``CHUNK_OVERLAP`` characters carried over between consecutive chunks
-    on the same page, preserving page numbers and heuristic section labels.
+    Starts a new chunk at every detected standalone heading line (no overlap bleed
+    across section boundaries) and keeps up to ``CHUNK_OVERLAP`` characters of
+    overlap between consecutive chunks inside the same section.
     """
     meta = metadata or {}
     chunks: list[dict] = []
@@ -149,15 +223,24 @@ def chunk_document(
     effective_overlap = min(CHUNK_OVERLAP, max(0, CHUNK_SIZE - 1))
 
     for page_num, text in pages.items():
-        current_sec = detect_section(text, current_sec)
-        paragraphs = _split_into_paragraphs(text)
-
+        segments, current_sec = _split_into_segments_with_sections(text, current_sec)
         running_chunk = ""
-        for p in paragraphs:
-            was_split = len(p) > CHUNK_SIZE
-            p_parts = _split_oversized(p, CHUNK_SIZE, effective_overlap) if was_split else [p]
+        running_sec = current_sec
 
-            for part_idx, part in enumerate(p_parts):
+        for seg_sec, seg_text, is_new_sec in segments:
+            # Flush immediately whenever a new section heading starts
+            if is_new_sec and running_chunk:
+                chunks.append(_build_chunk(
+                    running_chunk, paper_name, meta,
+                    page_num, running_sec, len(chunks),
+                ))
+                running_chunk = ""
+
+            running_sec = seg_sec
+            was_split = len(seg_text) > CHUNK_SIZE
+            parts = _split_oversized(seg_text, CHUNK_SIZE, effective_overlap) if was_split else [seg_text]
+
+            for part_idx, part in enumerate(parts):
                 if not running_chunk:
                     running_chunk = part
                 elif len(running_chunk) + len(sep) + len(part) <= CHUNK_SIZE:
@@ -165,9 +248,8 @@ def chunk_document(
                 else:
                     chunks.append(_build_chunk(
                         running_chunk, paper_name, meta,
-                        page_num, current_sec, len(chunks),
+                        page_num, running_sec, len(chunks),
                     ))
-                    # Avoid double-overlapping consecutive slices already split with overlap
                     if was_split and part_idx > 0:
                         running_chunk = part
                     else:
@@ -178,11 +260,10 @@ def chunk_document(
                         else:
                             running_chunk = part
 
-        # Flush remaining content on this page
         if running_chunk:
             chunks.append(_build_chunk(
                 running_chunk, paper_name, meta,
-                page_num, current_sec, len(chunks),
+                page_num, running_sec, len(chunks),
             ))
 
     log.info(

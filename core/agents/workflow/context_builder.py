@@ -101,7 +101,7 @@ def _expand_neighbors(
     if not needs_expansion:
         return selected
 
-    all_paper_chunks = get_all_chunks(paper_name=paper_id)
+    all_paper_chunks = get_all_chunks(paper_name=paper_id, include_embeddings=False)
     if not all_paper_chunks:
         return selected
 
