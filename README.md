@@ -52,7 +52,8 @@ Researchradar/
 │   ├── __init__.py               # Public package exports
 │   ├── config.py                 # Centralized settings & Gemini API key helper
 │   ├── engine.py                 # Ingestion (delete-before-upsert) & DB facade
-│   ├── ui.py                     # Minimal dark-theme CSS
+│   ├── theme.py                  # Unified 60-30-10 color-theory palette tokens
+│   ├── ui.py                     # Cohesive dark-theme CSS using shared tokens
 │   │
 │   ├── infra/                    # Cross-cutting infrastructure
 │   │   ├── __init__.py

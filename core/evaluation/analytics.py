@@ -18,6 +18,7 @@ import numpy as np
 import pandas as pd
 
 from core.engine import get_all_chunks, get_indexed_papers
+from core.theme import PALETTE
 
 # ─── Academic & Lexical Stopwords for Concept Extraction ─────
 ACADEMIC_STOPWORDS = {
@@ -151,23 +152,23 @@ def analyze_paper_bias(paper_name: str, chunks: list[dict] | None = None) -> dic
 
     if quality_score >= 80:
         quality_tier = "High Heuristic Indicator"
-        quality_color = "#2ea043"
+        quality_color = PALETTE["green"]
     elif quality_score >= 65:
         quality_tier = "Moderate Heuristic Indicator"
-        quality_color = "#3b82f6"
+        quality_color = PALETTE["blue"]
     else:
         quality_tier = "Low Heuristic Indicator"
-        quality_color = "#d29922"
+        quality_color = PALETTE["amber"]
 
     if bias_score > 60:
         bias_risk = "Elevated overclaiming ratio"
-        bias_color = "#f85149"
+        bias_color = PALETTE["red"]
     elif bias_score > 35:
         bias_risk = "Balanced academic tone"
-        bias_color = "#d29922"
+        bias_color = PALETTE["amber"]
     else:
         bias_risk = "Cautious, well-hedged language"
-        bias_color = "#2ea043"
+        bias_color = PALETTE["green"]
 
     pages = {c.get("page", 1) for c in chunks}
     sections: dict[str, int] = {}
@@ -380,7 +381,7 @@ def analyze_inquiry_semantic_alignment(
             "inquiry_tone": {"Exploratory": 0.0, "Technical": 0.0, "Adversarial": 0.0, "Comparative": 0.0},
             "discourse_tension": 0,
             "tension_label": "No queries submitted in this session yet",
-            "tension_color": "#8b949e",
+            "tension_color": PALETTE["text_muted"],
             "top_queried_terms": [],
             "agent_invocations": {"Debate": 0, "Comparison": 0, "Prediction": 0, "DirectQA": 0},
         }
@@ -446,13 +447,13 @@ def analyze_inquiry_semantic_alignment(
 
     if discourse_tension > 60:
         tension_label = "High critical scrutiny"
-        tension_color = "#f85149"
+        tension_color = PALETTE["red"]
     elif discourse_tension > 35:
         tension_label = "Analytical technical inquiry"
-        tension_color = "#3b82f6"
+        tension_color = PALETTE["blue"]
     else:
         tension_label = "Exploratory review"
-        tension_color = "#2ea043"
+        tension_color = PALETTE["green"]
 
     top_queried_terms = list(pd.Series(query_words, dtype="string").value_counts().head(6).items()) if query_words else []
 

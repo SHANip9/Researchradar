@@ -11,7 +11,8 @@ Researchradar/
 │   ├── __init__.py               # Public exports
 │   ├── config.py                 # Centralized settings & Gemini key helper
 │   ├── engine.py                 # Ingestion facade (delete-before-upsert) & BM25 cache invalidation
-│   ├── ui.py                     # Minimal dark-theme stylesheet
+│   ├── theme.py                  # Unified 60-30-10 color-theory palette tokens
+│   ├── ui.py                     # Cohesive dark-theme stylesheet using shared tokens
 │   ├── infra/
 │   │   ├── logger.py             # Structured logging & @timed decorator
 │   │   ├── metrics.py            # Request counts, errors, uptime & avg latencies

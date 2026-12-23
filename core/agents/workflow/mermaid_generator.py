@@ -9,15 +9,17 @@ import re
 import unicodedata
 from typing import Any
 
-# Recommended node color scheme (dark readable text on light pastel fills)
+from core.theme import PALETTE
+
+# Cohesive 60-30-10 dark-surface node styles (basic hues + high-contrast text)
 _CLASS_DEFS: list[str] = [
-    "classDef input fill:#DCFCE7,stroke:#16A34A,color:#14532D,stroke-width:1.5px",
-    "classDef processing fill:#DBEAFE,stroke:#2563EB,color:#1E3A8A,stroke-width:1.5px",
-    "classDef model fill:#EDE9FE,stroke:#7C3AED,color:#4C1D95,stroke-width:1.5px",
-    "classDef decision fill:#FEF9C3,stroke:#CA8A04,color:#713F12,stroke-width:1.5px",
-    "classDef fusion fill:#CFFAFE,stroke:#0891B2,color:#164E63,stroke-width:1.5px",
-    "classDef output fill:#FFEDD5,stroke:#EA580C,color:#7C2D12,stroke-width:1.5px",
-    "classDef missing fill:#FEE2E2,stroke:#DC2626,color:#7F1D1D,stroke-width:1.5px",
+    f"classDef input fill:{PALETTE['node_input_bg']},stroke:{PALETTE['green']},color:{PALETTE['text_primary']},stroke-width:1.5px",
+    f"classDef processing fill:{PALETTE['node_process_bg']},stroke:{PALETTE['blue']},color:{PALETTE['text_primary']},stroke-width:1.5px",
+    f"classDef model fill:{PALETTE['node_model_bg']},stroke:{PALETTE['teal']},color:{PALETTE['text_primary']},stroke-width:1.5px",
+    f"classDef decision fill:{PALETTE['node_decision_bg']},stroke:{PALETTE['amber']},color:{PALETTE['text_primary']},stroke-width:1.5px",
+    f"classDef fusion fill:{PALETTE['node_fusion_bg']},stroke:{PALETTE['blue_soft']},color:{PALETTE['text_primary']},stroke-width:1.5px",
+    f"classDef output fill:{PALETTE['node_output_bg']},stroke:{PALETTE['blue']},color:{PALETTE['text_primary']},stroke-width:1.5px",
+    f"classDef missing fill:{PALETTE['node_missing_bg']},stroke:{PALETTE['red']},color:{PALETTE['text_primary']},stroke-width:1.5px",
 ]
 
 _TYPE_TO_CLASS: dict[str, str] = {

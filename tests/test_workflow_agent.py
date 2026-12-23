@@ -156,7 +156,9 @@ class TestMermaidAndAgent(unittest.TestCase):
         self.assertIn('N0(["Input Seq"])', mmd)
         self.assertIn('N1{"Converged"}', mmd)
         self.assertIn('N2(["Output Class"])', mmd)
-        self.assertIn('classDef input fill:#DCFCE7', mmd)
+        from core.theme import PALETTE
+
+        self.assertIn(f"classDef input fill:{PALETTE['node_input_bg']}", mmd)
         self.assertIn('-->|"logits"|', mmd)
 
         many = {

@@ -60,6 +60,7 @@ from core.infra.security import (
 from core.ingestion.embedder import get_embed_model
 from core.rag.llm_handler import stream_llm_response
 from core.rag.reranker import get_cross_encoder
+from core.theme import PALETTE
 from core.ui import inject_clean_css
 from memory.conversation import ConversationMemory
 from memory.workflow_cache import WorkflowCache
@@ -120,12 +121,24 @@ def render_content_with_visual_mermaid(text: str) -> None:
             clean_code = code.strip().replace("`", "")
             escaped_code = html.escape(clean_code)
             html_code = f"""
-            <div id="mermaid-box-{idx}" style="background: #161b22; padding: 16px; border-radius: 8px; border: 1px solid #30363d; text-align: center; overflow: auto;">
-                <pre class="mermaid" style="background: transparent; color: #e6edf3;">{escaped_code}</pre>
+            <div id="mermaid-box-{idx}" style="background: {PALETTE["bg_surface"]}; padding: 16px; border-radius: 8px; border: 1px solid {PALETTE["border"]}; text-align: center; overflow: auto;">
+                <pre class="mermaid" style="background: transparent; color: {PALETTE["text_primary"]};">{escaped_code}</pre>
             </div>
             <script type="module">
                 import mermaid from 'https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.esm.min.mjs';
-                mermaid.initialize({{ startOnLoad: true, theme: 'dark', securityLevel: 'strict' }});
+                mermaid.initialize({{
+                    startOnLoad: true,
+                    theme: 'dark',
+                    securityLevel: 'strict',
+                    themeVariables: {{
+                        darkMode: true,
+                        background: '{PALETTE["bg_surface"]}',
+                        primaryColor: '{PALETTE["node_process_bg"]}',
+                        primaryTextColor: '{PALETTE["text_primary"]}',
+                        primaryBorderColor: '{PALETTE["blue"]}',
+                        lineColor: '{PALETTE["text_muted"]}'
+                    }}
+                }});
             </script>
             """
             components.html(html_code, height=360, scrolling=True)
@@ -186,7 +199,7 @@ def render_ragas_scorecard(ragas: dict | None, msg: dict | None = None, msg_inde
 
     score = ragas.get("ragas_score", 0.0)
     tier = sanitize_html(ragas.get("quality_tier", ""))
-    tier_color = sanitize_html(ragas.get("tier_color", "#3b82f6"))
+    tier_color = sanitize_html(ragas.get("tier_color", PALETTE["blue"]))
     faith = round(ragas.get("faithfulness", 0.0) * 100, 1)
     relev = round(ragas.get("answer_relevance", 0.0) * 100, 1)
     prec = round(ragas.get("context_precision", 0.0) * 100, 1)
@@ -196,7 +209,7 @@ def render_ragas_scorecard(ragas: dict | None, msg: dict | None = None, msg_inde
         f"""
         <div class="eval-bar">
             <span style="font-weight: 700; color: {tier_color};">Proxy Eval: {score}/100</span>
-            <span style="color: #8b949e;"> ({tier})</span>
+            <span style="color: {PALETTE["text_muted"]};"> ({tier})</span>
             &nbsp;|&nbsp;
             Faithfulness: <strong>{faith}%</strong>
             · Relevance: <strong>{relev}%</strong>
@@ -282,17 +295,17 @@ def render_evidence_panel() -> None:
     score_line = f" · {sanitize_html(ev['score_label'])}" if ev.get("score_label") else ""
     st.markdown(
         f"""
-        <div class="panel-card" style="border-left: 3px solid #3b82f6;">
-            <div style="font-size: 0.72rem; color: #8b949e; text-transform: uppercase; font-weight: 700;">
+        <div class="panel-card" style="border-left: 3px solid {PALETTE["blue"]};">
+            <div style="font-size: 0.72rem; color: {PALETTE["text_muted"]}; text-transform: uppercase; font-weight: 700;">
                 {sanitize_html(ev.get("status", "Source Passage"))}
             </div>
-            <div style="font-weight: 700; color: #f0f6fc; margin: 4px 0;">
+            <div style="font-weight: 700; color: {PALETTE["text_primary"]}; margin: 4px 0;">
                 {sanitize_html(ev.get("title", "Selected Source"))}
             </div>
-            <div style="font-size: 0.80rem; color: #8b949e;">
-                Page: <strong style="color:#c9d1d9;">{sanitize_html(ev.get("page", 1))}</strong> ·
-                Section: <strong style="color:#c9d1d9;">{sanitize_html(ev.get("section", "General"))}</strong><br>
-                Channel: <strong style="color:#c9d1d9;">{sanitize_html(sources_str)}</strong>{score_line}
+            <div style="font-size: 0.80rem; color: {PALETTE["text_muted"]};">
+                Page: <strong style="color:{PALETTE["text_secondary"]};">{sanitize_html(ev.get("page", 1))}</strong> ·
+                Section: <strong style="color:{PALETTE["text_secondary"]};">{sanitize_html(ev.get("section", "General"))}</strong><br>
+                Channel: <strong style="color:{PALETTE["text_secondary"]};">{sanitize_html(sources_str)}</strong>{score_line}
             </div>
         </div>
         """,
@@ -511,10 +524,10 @@ with st.sidebar:
 # ─── Empty State ──────────────────────────────────────────────
 if not papers_in_db:
     st.markdown(
-        """
+        f"""
         <div class="panel-card" style="padding: 28px 24px;">
-            <h2 style="margin-top: 0; color: #f0f6fc;">ResearchRadar</h2>
-            <p style="color: #8b949e; max-width: 680px; line-height: 1.6;">
+            <h2 style="margin-top: 0; color: {PALETTE["text_primary"]};">ResearchRadar</h2>
+            <p style="color: {PALETTE["text_muted"]}; max-width: 680px; line-height: 1.6;">
                 Upload one or more text-based research PDFs in the sidebar to index them locally with
                 all-MiniLM-L6-v2 embeddings, ChromaDB, and BM25. Search uses Reciprocal Rank Fusion
                 and cross-encoder re-ranking. Retrieved passages are sent to Google Gemini when a valid
@@ -739,20 +752,20 @@ with tab_dashboard:
     safe_paper = sanitize_html(selected_dash_paper)
     safe_title = sanitize_html(profile.get("paper_title", selected_dash_paper))
     safe_tier = sanitize_html(profile.get("quality_tier", ""))
-    safe_tier_color = sanitize_html(profile.get("quality_color", "#3b82f6"))
+    safe_tier_color = sanitize_html(profile.get("quality_color", PALETTE["blue"]))
 
     st.markdown(
         f"""
-        <div class="panel-card" style="border-left: 3px solid #3b82f6;">
+        <div class="panel-card" style="border-left: 3px solid {PALETTE["blue"]};">
             <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px;">
                 <div>
-                    <div style="font-size: 0.74rem; color: #8b949e; font-weight: 600; text-transform: uppercase;">Selected Paper</div>
-                    <div style="font-size: 1.15rem; font-weight: 700; color: #f0f6fc;">{safe_paper}</div>
-                    <div style="font-size: 0.85rem; color: #8b949e;">
-                        Title: <strong style="color: #c9d1d9;">{safe_title}</strong> ·
-                        Pages: <strong style="color: #c9d1d9;">{profile.get('total_pages', 0)}</strong> ·
-                        Chunks: <strong style="color: #c9d1d9;">{profile.get('total_chunks', 0):,}</strong> ·
-                        Est. words: <strong style="color: #c9d1d9;">{profile.get('total_words', 0):,}</strong>
+                    <div style="font-size: 0.74rem; color: {PALETTE["text_muted"]}; font-weight: 600; text-transform: uppercase;">Selected Paper</div>
+                    <div style="font-size: 1.15rem; font-weight: 700; color: {PALETTE["text_primary"]};">{safe_paper}</div>
+                    <div style="font-size: 0.85rem; color: {PALETTE["text_muted"]};">
+                        Title: <strong style="color: {PALETTE["text_secondary"]};">{safe_title}</strong> ·
+                        Pages: <strong style="color: {PALETTE["text_secondary"]};">{profile.get('total_pages', 0)}</strong> ·
+                        Chunks: <strong style="color: {PALETTE["text_secondary"]};">{profile.get('total_chunks', 0):,}</strong> ·
+                        Est. words: <strong style="color: {PALETTE["text_secondary"]};">{profile.get('total_words', 0):,}</strong>
                     </div>
                 </div>
                 <span class="citation-tag" style="border-color: {safe_tier_color}; color: {safe_tier_color}; font-weight: 600;">
@@ -770,19 +783,19 @@ with tab_dashboard:
         f'<div class="metric-title">Composite Indicator</div></div>',
         unsafe_allow_html=True,
     )
-    bias_color = sanitize_html(profile.get("bias_color", "#2ea043"))
+    bias_color = sanitize_html(profile.get("bias_color", PALETTE["green"]))
     c2.markdown(
         f'<div class="metric-card"><div class="metric-num" style="color: {bias_color};">{profile.get("objectivity_score", 0)}/100</div>'
         f'<div class="metric-title">Objectivity Indicator</div></div>',
         unsafe_allow_html=True,
     )
     c3.markdown(
-        f'<div class="metric-card"><div class="metric-num" style="color: #58a6ff;">{profile.get("empirical_rigor", 0)}/100</div>'
+        f'<div class="metric-card"><div class="metric-num" style="color: {PALETTE["blue_soft"]};">{profile.get("empirical_rigor", 0)}/100</div>'
         f'<div class="metric-title">Rigor Indicator</div></div>',
         unsafe_allow_html=True,
     )
     c4.markdown(
-        f'<div class="metric-card"><div class="metric-num" style="color: #d2a8ff;">{dom_tone_pct:.0f}%</div>'
+        f'<div class="metric-card"><div class="metric-num" style="color: {PALETTE["teal"]};">{dom_tone_pct:.0f}%</div>'
         f'<div class="metric-title">Dominant Tone: {sanitize_html(dom_tone_name.split()[0])}</div></div>',
         unsafe_allow_html=True,
     )
@@ -800,21 +813,21 @@ with tab_dashboard:
             hole=0.55,
             color="Tone",
             color_discrete_map={
-                "Informative & Objective": "#3b82f6",
-                "Technical & Methodological": "#8b5cf6",
-                "Assertive / SOTA Claims": "#2ea043",
-                "Cautious & Critical": "#f85149",
+                "Informative & Objective": PALETTE["blue"],
+                "Technical & Methodological": PALETTE["teal"],
+                "Assertive / SOTA Claims": PALETTE["amber"],
+                "Cautious & Critical": PALETTE["red"],
             },
         )
         fig_tone.update_traces(textinfo="percent", textposition="inside")
         fig_tone.update_layout(
             annotations=[dict(
                 text=f"<b>{dom_tone_pct:.0f}%</b><br>{html.escape(dom_tone_name.split()[0])}",
-                x=0.5, y=0.5, showarrow=False, font=dict(color="#e6edf3", size=14),
+                x=0.5, y=0.5, showarrow=False, font=dict(color=PALETTE["text_primary"], size=14),
             )],
             paper_bgcolor="rgba(0,0,0,0)",
             plot_bgcolor="rgba(0,0,0,0)",
-            font=dict(color="#c9d1d9"),
+            font=dict(color=PALETTE["text_secondary"]),
             margin=dict(l=10, r=10, t=15, b=10),
             height=300,
             legend=dict(orientation="h", yanchor="bottom", y=-0.22, xanchor="center", x=0.5),
@@ -831,12 +844,12 @@ with tab_dashboard:
                 y="Section",
                 orientation="h",
                 color="Chunks",
-                color_continuous_scale=[[0, "#1d4ed8"], [1.0, "#60a5fa"]],
+                color_continuous_scale=[[0, PALETTE["blue_deep"]], [1.0, PALETTE["blue"]]],
             )
             fig_sections.update_layout(
                 paper_bgcolor="rgba(0,0,0,0)",
                 plot_bgcolor="rgba(0,0,0,0)",
-                font=dict(color="#c9d1d9"),
+                font=dict(color=PALETTE["text_secondary"]),
                 margin=dict(l=10, r=10, t=15, b=10),
                 height=300,
                 coloraxis_showscale=False,
@@ -857,15 +870,15 @@ with tab_dashboard:
             labels={"chunk_index": "Reading Order (Chunk Index)", "smoothed_tone": "Tone Score"},
             hover_data={"chunk_index": True, "section": True, "page": True, "tone_label": True, "text_preview": True, "smoothed_tone": False},
         )
-        fig_traj.update_traces(line=dict(color="#3b82f6", width=2.5), marker=dict(size=6, color="#60a5fa"))
+        fig_traj.update_traces(line=dict(color=PALETTE["blue"], width=2.5), marker=dict(size=6, color=PALETTE["blue_soft"]))
         fig_traj.update_layout(
             paper_bgcolor="rgba(0,0,0,0)",
-            plot_bgcolor="#161b22",
-            font=dict(color="#c9d1d9"),
+            plot_bgcolor=PALETTE["bg_surface"],
+            font=dict(color=PALETTE["text_secondary"]),
             margin=dict(l=10, r=10, t=15, b=10),
             height=280,
-            yaxis=dict(tickvals=[-0.65, 0.15, 0.45, 0.90], ticktext=["Cautious", "Informative", "Technical", "Assertive"], gridcolor="#30363d", zeroline=True, zerolinecolor="#484f58"),
-            xaxis=dict(gridcolor="#21262d"),
+            yaxis=dict(tickvals=[-0.65, 0.15, 0.45, 0.90], ticktext=["Cautious", "Informative", "Technical", "Assertive"], gridcolor=PALETTE["border"], zeroline=True, zerolinecolor=PALETTE["text_muted"]),
+            xaxis=dict(gridcolor=PALETTE["bg_elevated"]),
         )
         st.plotly_chart(fig_traj, use_container_width=True)
 
@@ -874,15 +887,15 @@ with tab_dashboard:
         st.markdown(
             f"""
             <div class="panel-card">
-                <div style="font-weight: 700; color: #f0f6fc; margin-bottom: 4px;">
+                <div style="font-weight: 700; color: {PALETTE["text_primary"]}; margin-bottom: 4px;">
                     Objectivity Indicator: <span style="color: {bias_color};">{profile.get("objectivity_score", 0)}/100</span>
                 </div>
                 <div style="font-size: 0.85rem; color: {bias_color}; margin-bottom: 12px;">{sanitize_html(profile.get("bias_risk", ""))}</div>
-                <div style="font-size: 0.82rem; color: #8b949e;">Hedging phrase density</div>
+                <div style="font-size: 0.82rem; color: {PALETTE["text_muted"]};">Hedging phrase density</div>
                 <div class="bias-meter"><div class="bias-bar-low" style="width: {min(profile.get('hedging_count', 0) * 12, 100)}%;"></div></div>
-                <div style="font-size: 0.82rem; color: #8b949e; margin-top: 8px;">Overclaiming phrase density</div>
+                <div style="font-size: 0.82rem; color: {PALETTE["text_muted"]}; margin-top: 8px;">Overclaiming phrase density</div>
                 <div class="bias-meter"><div class="bias-bar-high" style="width: {min(profile.get('overclaim_count', 0) * 20, 100)}%;"></div></div>
-                <div style="font-size: 0.82rem; color: #8b949e; margin-top: 8px;">Limitation disclosure density</div>
+                <div style="font-size: 0.82rem; color: {PALETTE["text_muted"]}; margin-top: 8px;">Limitation disclosure density</div>
                 <div class="bias-meter"><div class="bias-bar-med" style="width: {min(profile.get('limitation_count', 0) * 15, 100)}%;"></div></div>
             </div>
             """,
@@ -892,12 +905,12 @@ with tab_dashboard:
         st.markdown(
             f"""
             <div class="panel-card">
-                <div style="font-weight: 700; color: #f0f6fc; margin-bottom: 10px;">Raw Phrase Counts</div>
-                <div style="display: flex; justify-content: space-between; margin-bottom: 7px;"><span style="color: #8b949e;">Baseline references:</span><strong>{profile.get('baseline_count', 0)}</strong></div>
-                <div style="display: flex; justify-content: space-between; margin-bottom: 7px;"><span style="color: #8b949e;">Limitation statements:</span><strong>{profile.get('limitation_count', 0)}</strong></div>
-                <div style="display: flex; justify-content: space-between; margin-bottom: 7px;"><span style="color: #8b949e;">Hedging phrases:</span><strong>{profile.get('hedging_count', 0)}</strong></div>
-                <div style="display: flex; justify-content: space-between; margin-bottom: 7px;"><span style="color: #8b949e;">Overclaiming phrases:</span><strong>{profile.get('overclaim_count', 0)}</strong></div>
-                <div style="display: flex; justify-content: space-between;"><span style="color: #8b949e;">Estimated word count:</span><strong>{profile.get('total_words', 0):,}</strong></div>
+                <div style="font-weight: 700; color: {PALETTE["text_primary"]}; margin-bottom: 10px;">Raw Phrase Counts</div>
+                <div style="display: flex; justify-content: space-between; margin-bottom: 7px;"><span style="color: {PALETTE["text_muted"]};">Baseline references:</span><strong>{profile.get('baseline_count', 0)}</strong></div>
+                <div style="display: flex; justify-content: space-between; margin-bottom: 7px;"><span style="color: {PALETTE["text_muted"]};">Limitation statements:</span><strong>{profile.get('limitation_count', 0)}</strong></div>
+                <div style="display: flex; justify-content: space-between; margin-bottom: 7px;"><span style="color: {PALETTE["text_muted"]};">Hedging phrases:</span><strong>{profile.get('hedging_count', 0)}</strong></div>
+                <div style="display: flex; justify-content: space-between; margin-bottom: 7px;"><span style="color: {PALETTE["text_muted"]};">Overclaiming phrases:</span><strong>{profile.get('overclaim_count', 0)}</strong></div>
+                <div style="display: flex; justify-content: space-between;"><span style="color: {PALETTE["text_muted"]};">Estimated word count:</span><strong>{profile.get('total_words', 0):,}</strong></div>
             </div>
             """,
             unsafe_allow_html=True,
@@ -914,7 +927,7 @@ with tab_dashboard:
         with col_t1:
             st.markdown(
                 f'<div style="font-weight: 600; color: {sanitize_html(inquiry_data["tension_color"])};">{sanitize_html(inquiry_data["tension_label"])}</div>'
-                f'<div style="font-size: 0.85rem; color: #8b949e; margin: 4px 0 8px 0;">Inquiry tension index: <strong>{inquiry_data["discourse_tension"]}%</strong></div>',
+                f'<div style="font-size: 0.85rem; color: {PALETTE["text_muted"]}; margin: 4px 0 8px 0;">Inquiry tension index: <strong>{inquiry_data["discourse_tension"]}%</strong></div>',
                 unsafe_allow_html=True,
             )
             st.progress(inquiry_data["discourse_tension"] / 100.0)
@@ -933,8 +946,16 @@ with tab_dashboard:
             st.markdown("#### Cross-Paper Similarity Heatmap")
             sim_df = compute_similarity_matrix()
             if not sim_df.empty and len(papers_in_db) > 1:
-                fig_sim = px.imshow(sim_df, text_auto=True, aspect="auto", color_continuous_scale="Blues", zmin=0.0, zmax=1.0, labels=dict(color="Cosine Sim"))
-                fig_sim.update_layout(paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)", font_color="#c9d1d9", margin=dict(l=10, r=10, t=15, b=10), height=300)
+                fig_sim = px.imshow(
+                    sim_df,
+                    text_auto=True,
+                    aspect="auto",
+                    color_continuous_scale=[[0.0, PALETTE["bg_surface"]], [1.0, PALETTE["blue"]]],
+                    zmin=0.0,
+                    zmax=1.0,
+                    labels=dict(color="Cosine Sim"),
+                )
+                fig_sim.update_layout(paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)", font_color=PALETTE["text_secondary"], margin=dict(l=10, r=10, t=15, b=10), height=300)
                 st.plotly_chart(fig_sim, use_container_width=True)
             else:
                 st.info("Index two or more papers to compute cross-paper cosine similarity.")
@@ -947,8 +968,27 @@ with tab_dashboard:
                 comp_rows.append({"Document": label, "Metric": "Composite", "Score": bp.get("quality_score", 0)})
                 comp_rows.append({"Document": label, "Metric": "Rigor", "Score": bp.get("empirical_rigor", 0)})
                 comp_rows.append({"Document": label, "Metric": "Objectivity", "Score": bp.get("objectivity_score", 0)})
-            fig_comp = px.bar(pd.DataFrame(comp_rows), x="Document", y="Score", color="Metric", barmode="group", color_discrete_map={"Composite": "#3b82f6", "Rigor": "#2ea043", "Objectivity": "#d29922"})
-            fig_comp.update_layout(paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)", font=dict(color="#c9d1d9"), margin=dict(l=10, r=10, t=15, b=10), height=300, yaxis=dict(range=[0, 100]), legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1))
+            fig_comp = px.bar(
+                pd.DataFrame(comp_rows),
+                x="Document",
+                y="Score",
+                color="Metric",
+                barmode="group",
+                color_discrete_map={
+                    "Composite": PALETTE["blue"],
+                    "Rigor": PALETTE["green"],
+                    "Objectivity": PALETTE["amber"],
+                },
+            )
+            fig_comp.update_layout(
+                paper_bgcolor="rgba(0,0,0,0)",
+                plot_bgcolor=PALETTE["bg_surface"],
+                font=dict(color=PALETTE["text_secondary"]),
+                margin=dict(l=10, r=10, t=15, b=10),
+                height=300,
+                yaxis=dict(range=[0, 100], gridcolor=PALETTE["border"]),
+                legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1),
+            )
             st.plotly_chart(fig_comp, use_container_width=True)
 
 
@@ -994,27 +1034,27 @@ with tab_evals:
                 r=values + [values[0]],
                 theta=categories + [categories[0]],
                 fill="toself",
-                line=dict(color="#3b82f6", width=2),
-                fillcolor="rgba(59, 130, 246, 0.28)",
+                line=dict(color=PALETTE["blue"], width=2),
+                fillcolor="rgba(75, 139, 244, 0.28)",
             ))
             fig_radar.update_layout(
                 polar=dict(
-                    bgcolor="#161b22",
+                    bgcolor=PALETTE["bg_surface"],
                     radialaxis=dict(
                         visible=True,
                         range=[0, 100],
                         tickvals=[25, 50, 75, 100],
-                        tickfont=dict(color="#8b949e", size=10),
-                        gridcolor="#30363d",
-                        linecolor="#30363d",
+                        tickfont=dict(color=PALETTE["text_muted"], size=10),
+                        gridcolor=PALETTE["border"],
+                        linecolor=PALETTE["border"],
                     ),
                     angularaxis=dict(
-                        tickfont=dict(color="#c9d1d9", size=11),
-                        gridcolor="#30363d",
-                        linecolor="#30363d",
+                        tickfont=dict(color=PALETTE["text_secondary"], size=11),
+                        gridcolor=PALETTE["border"],
+                        linecolor=PALETTE["border"],
                     ),
                 ),
-                font=dict(color="#c9d1d9"),
+                font=dict(color=PALETTE["text_secondary"]),
                 paper_bgcolor="rgba(0,0,0,0)",
                 plot_bgcolor="rgba(0,0,0,0)",
                 margin=dict(l=45, r=45, t=25, b=25),
@@ -1043,12 +1083,20 @@ with tab_evals:
             fig_trend = px.line(
                 pd.DataFrame(trend_data), x="Query",
                 y=["Composite", "Faithfulness", "Precision"], markers=True,
-                color_discrete_map={"Composite": "#3b82f6", "Faithfulness": "#2ea043", "Precision": "#d29922"},
+                color_discrete_map={
+                    "Composite": PALETTE["blue"],
+                    "Faithfulness": PALETTE["green"],
+                    "Precision": PALETTE["amber"],
+                },
             )
             fig_trend.update_layout(
-                paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="#161b22",
-                font=dict(color="#c9d1d9"), margin=dict(l=10, r=10, t=20, b=10),
-                height=310, yaxis=dict(range=[0, 100]),
+                paper_bgcolor="rgba(0,0,0,0)",
+                plot_bgcolor=PALETTE["bg_surface"],
+                font=dict(color=PALETTE["text_secondary"]),
+                margin=dict(l=10, r=10, t=20, b=10),
+                height=310,
+                yaxis=dict(range=[0, 100], gridcolor=PALETTE["border"]),
+                xaxis=dict(gridcolor=PALETTE["bg_elevated"]),
                 legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1),
             )
             st.plotly_chart(fig_trend, use_container_width=True)

@@ -31,6 +31,8 @@ from core.infra.logger import get_logger, timed
 from core.infra.metrics import metrics
 from core.rag.reranker import _sigmoid, get_cross_encoder
 
+from core.theme import PALETTE
+
 log = get_logger("ragas_eval")
 
 
@@ -387,16 +389,16 @@ def evaluate_rag_response(
 
     if composite_score >= 90.0:
         quality_tier = "Tier S (Very High Proxy Score)"
-        tier_color = "#10b981"
+        tier_color = PALETTE["green"]
     elif composite_score >= 80.0:
         quality_tier = "Tier A (High Proxy Score)"
-        tier_color = "#3b82f6"
+        tier_color = PALETTE["blue"]
     elif composite_score >= 70.0:
         quality_tier = "Tier B (Moderate Proxy Score)"
-        tier_color = "#f59e0b"
+        tier_color = PALETTE["amber"]
     else:
         quality_tier = "Tier C (Low Proxy Score)"
-        tier_color = "#ef4444"
+        tier_color = PALETTE["red"]
 
     elapsed = (time.perf_counter() - start) * 1000
     metrics.record("ragas_evaluation", elapsed, composite_score=composite_score)

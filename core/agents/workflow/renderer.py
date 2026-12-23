@@ -20,6 +20,7 @@ import streamlit as st
 import streamlit.components.v1 as components
 
 from core.infra.security import sanitize_html
+from core.theme import PALETTE
 
 
 def render_mermaid_interactive(mermaid_code: str, diagram_id: str, height: int = 440) -> None:
@@ -29,19 +30,32 @@ def render_mermaid_interactive(mermaid_code: str, diagram_id: str, height: int =
     safe_id = "".join(ch for ch in diagram_id if ch.isalnum() or ch in ("-", "_")) or "wf0"
 
     html_doc = f"""
-    <div id="wrap-{safe_id}" style="background:#0d1117; border:1px solid #30363d; border-radius:8px; padding:12px; font-family:system-ui,-apple-system,sans-serif;">
+    <div id="wrap-{safe_id}" style="background:{PALETTE["bg_base"]}; border:1px solid {PALETTE["border"]}; border-radius:8px; padding:12px; font-family:system-ui,-apple-system,sans-serif;">
         <div style="display:flex; justify-content:flex-end; gap:8px; margin-bottom:8px;">
-            <button id="svg-{safe_id}" style="background:#21262d;color:#e6edf3;border:1px solid #30363d;border-radius:6px;padding:4px 10px;font-size:12px;cursor:pointer;">Download SVG</button>
-            <button id="png-{safe_id}" style="background:#21262d;color:#e6edf3;border:1px solid #30363d;border-radius:6px;padding:4px 10px;font-size:12px;cursor:pointer;">Download PNG</button>
-            <button id="fs-{safe_id}" style="background:#21262d;color:#e6edf3;border:1px solid #30363d;border-radius:6px;padding:4px 10px;font-size:12px;cursor:pointer;">Fullscreen</button>
+            <button id="svg-{safe_id}" style="background:{PALETTE["bg_elevated"]};color:{PALETTE["text_primary"]};border:1px solid {PALETTE["border"]};border-radius:6px;padding:4px 10px;font-size:12px;cursor:pointer;">Download SVG</button>
+            <button id="png-{safe_id}" style="background:{PALETTE["bg_elevated"]};color:{PALETTE["text_primary"]};border:1px solid {PALETTE["border"]};border-radius:6px;padding:4px 10px;font-size:12px;cursor:pointer;">Download PNG</button>
+            <button id="fs-{safe_id}" style="background:{PALETTE["bg_elevated"]};color:{PALETTE["text_primary"]};border:1px solid {PALETTE["border"]};border-radius:6px;padding:4px 10px;font-size:12px;cursor:pointer;">Fullscreen</button>
         </div>
-        <div id="stage-{safe_id}" style="text-align:center; overflow:auto; min-height:280px; background:#161b22; border-radius:6px; padding:12px;">
-            <pre class="mermaid" id="mmd-{safe_id}" style="background:transparent; margin:0;">{escaped_code}</pre>
+        <div id="stage-{safe_id}" style="text-align:center; overflow:auto; min-height:280px; background:{PALETTE["bg_surface"]}; border-radius:6px; padding:12px;">
+            <pre class="mermaid" id="mmd-{safe_id}" style="background:transparent; margin:0; color:{PALETTE["text_primary"]};">{escaped_code}</pre>
         </div>
     </div>
     <script type="module">
         import mermaid from 'https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.esm.min.mjs';
-        mermaid.initialize({{ startOnLoad: true, theme: 'default', securityLevel: 'strict' }});
+        mermaid.initialize({{
+            startOnLoad: true,
+            theme: 'dark',
+            securityLevel: 'strict',
+            themeVariables: {{
+                darkMode: true,
+                background: '{PALETTE["bg_surface"]}',
+                primaryColor: '{PALETTE["node_process_bg"]}',
+                primaryTextColor: '{PALETTE["text_primary"]}',
+                primaryBorderColor: '{PALETTE["blue"]}',
+                lineColor: '{PALETTE["text_muted"]}',
+                edgeLabelBackground: '{PALETTE["bg_elevated"]}'
+            }}
+        }});
 
         const getSvg = () => document.querySelector('#stage-{safe_id} svg');
 
@@ -72,7 +86,7 @@ def render_mermaid_interactive(mermaid_code: str, diagram_id: str, height: int =
                 canvas.width = Math.max(800, rect.width * scale);
                 canvas.height = Math.max(400, rect.height * scale);
                 const ctx = canvas.getContext('2d');
-                ctx.fillStyle = '#161b22';
+                ctx.fillStyle = '{PALETTE["bg_surface"]}';
                 ctx.fillRect(0, 0, canvas.width, canvas.height);
                 ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
                 URL.revokeObjectURL(url);
@@ -113,24 +127,24 @@ def render_workflow_card(
     n_nodes = topology.get("node_count", len(graph.get("nodes", [])))
     n_edges = topology.get("edge_count", len(graph.get("edges", [])))
     val_status = "Validated" if validation.get("valid") else "Partially validated"
-    val_color = "#2ea043" if validation.get("valid") else "#d29922"
+    val_color = PALETTE["green"] if validation.get("valid") else PALETTE["amber"]
     repairs = validation.get("repair_attempts", 0)
     pruned_note = " | Unsupported items omitted" if validation.get("pruned_unsupported") else ""
 
     st.markdown(
         f"""
-        <div class="panel-card" style="border-left: 3px solid #8b5cf6; margin-bottom: 10px;">
-            <div style="font-size: 0.72rem; color: #8b949e; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em;">
+        <div class="panel-card" style="border-left: 3px solid {PALETTE["teal"]}; margin-bottom: 10px;">
+            <div style="font-size: 0.72rem; color: {PALETTE["text_muted"]}; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em;">
                 Workflow Intelligence
             </div>
-            <div style="font-size: 1.05rem; font-weight: 700; color: #f0f6fc; margin: 2px 0;">
+            <div style="font-size: 1.05rem; font-weight: 700; color: {PALETTE["text_primary"]}; margin: 2px 0;">
                 {sanitize_html(graph.get("model_name", "Proposed Method"))} — {intent_label}
             </div>
-            <div style="font-size: 0.82rem; color: #8b949e;">
-                Paper: <strong style="color:#c9d1d9;">{paper_title}</strong> ·
-                Components: <strong style="color:#c9d1d9;">{n_nodes}</strong> ·
-                Edges: <strong style="color:#c9d1d9;">{n_edges}</strong> ·
-                Subqueries: <strong style="color:#c9d1d9;">{workflow_data.get("subqueries_count", 0)}</strong> ·
+            <div style="font-size: 0.82rem; color: {PALETTE["text_muted"]};">
+                Paper: <strong style="color:{PALETTE["text_secondary"]};">{paper_title}</strong> ·
+                Components: <strong style="color:{PALETTE["text_secondary"]};">{n_nodes}</strong> ·
+                Edges: <strong style="color:{PALETTE["text_secondary"]};">{n_edges}</strong> ·
+                Subqueries: <strong style="color:{PALETTE["text_secondary"]};">{workflow_data.get("subqueries_count", 0)}</strong> ·
                 Status: <strong style="color:{val_color};">{val_status}</strong>
                 (repairs: {repairs}{pruned_note})
             </div>
