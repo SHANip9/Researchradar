@@ -1,8 +1,8 @@
 """
-memory/__init__.py — Conversation Memory Package.
+memory/__init__.py — Conversation and Workflow Session Memory Package.
 """
 
 from memory.conversation import ConversationMemory, Turn
+from memory.workflow_cache import WorkflowCache
 
-__all__ = ["ConversationMemory", "Turn"]
-
+__all__ = ["ConversationMemory", "Turn", "WorkflowCache"]

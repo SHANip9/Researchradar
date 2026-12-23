@@ -1,237 +1,211 @@
-# 🔬 ResearchRadar — Autonomous Research RAG & Multi-Agent Intelligence Engine
+# ResearchRadar
 
-> **Ingest academic research PDFs. Retrieve with Hybrid Dense + Sparse RRF search. Spar with specialized AI agents using slash commands. Dynamically inspect author bias and empirical rigor.**
+**A Hybrid Retrieval-Augmented Generation (RAG) Platform for Research Paper Analysis, Debate, and Evaluation**
 
-![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-3776AB?style=for-the-badge&logo=python&logoColor=white)
-![Streamlit](https://img.shields.io/badge/Streamlit-1.35%2B-FF4B4B?style=for-the-badge&logo=streamlit&logoColor=white)
-![ChromaDB](https://img.shields.io/badge/ChromaDB-0.5%2B-FF6F00?style=for-the-badge)
-![Hugging Face](https://img.shields.io/badge/Hugging%20Face-all--MiniLM--L6--v2-yellow?style=for-the-badge&logo=huggingface&logoColor=black)
-![Anthropic Claude](https://img.shields.io/badge/Claude-3.5%20Sonnet-D4A574?style=for-the-badge&logo=anthropic&logoColor=white)
-![License MIT](https://img.shields.io/badge/License-MIT-22c55e?style=for-the-badge)
-
----
-
-## 📖 What is ResearchRadar?
-
-**ResearchRadar** is an agentic, high-precision **Retrieval-Augmented Generation (RAG)** platform designed specifically for academic and technical research. Traditional RAG systems rely solely on semantic vector search, frequently missing acronyms, model variants, numerical benchmark results, and exact terminology. 
-
-ResearchRadar solves this by combining:
-1. **Hybrid Retrieval**: Parallel Dense Semantic Search (`all-MiniLM-L6-v2` in ChromaDB) and Sparse Lexical Search (`BM25Okapi`) fused via **Reciprocal Rank Fusion (RRF, $k=60$)**.
-2. **Multi-Agent Intelligence Plugins**: Four specialized research agents invoked via slash commands (`/debate`, `/compare`, `/predict`, `/workflow`) that evaluate claims from adversarial, comparative, theoretical, and architectural perspectives.
-3. **Interactive Dynamic Visualizations**: Renders embedded **Mermaid.js** architecture flowcharts directly in the chat UI.
-4. **Dynamic Semantic & Bias Dashboard**: Algorithmic inspection of author objectivity, claim-to-caution ratios, cross-paper cosine similarity heatmaps, and real-time discourse tension tracking.
-5. **100% Offline / Local Fallback**: When no Claude API key is configured or quota is exhausted, the engine automatically falls back to a persona-aware local grounded synthesis mode with verified source-page citations.
+![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-3776AB?style=flat-square&logo=python&logoColor=white)
+![Streamlit](https://img.shields.io/badge/Streamlit-1.35%2B-FF4B4B?style=flat-square&logo=streamlit&logoColor=white)
+![ChromaDB](https://img.shields.io/badge/ChromaDB-0.5%2B-FF6F00?style=flat-square)
+![SentenceTransformers](https://img.shields.io/badge/Embeddings-all--MiniLM--L6--v2-3b82f6?style=flat-square)
+![Gemini](https://img.shields.io/badge/LLM-Google%20Gemini%203.5%20Flash--Lite-4285F4?style=flat-square)
+![License MIT](https://img.shields.io/badge/License-MIT-2ea043?style=flat-square)
 
 ---
 
-## ✨ Key Features
+## Overview
+
+ResearchRadar is a locally run Streamlit web application for indexing, searching, analyzing, and questioning research PDFs. Embeddings, vector storage, BM25 keyword indexing, and cross-encoder re-ranking run locally on the user's machine.
+
+> **Privacy note:** When a valid `GEMINI_API_KEY` is configured, **retrieved passages and recent conversation turns are sent to the Google Gemini API** to generate answers. No third-party free inference service is used. Without an API key (or if the API call fails), offline fallback mode displays only the retrieved passages locally with no language-model reasoning.
+
+---
+
+## Key Features
 
 | Feature | Description |
-|:---|:---|
-| 🔍 **Hybrid RRF Search** | Dense vector similarity (ChromaDB cosine HNSW) + sparse keyword ranking (BM25Okapi) merged via Reciprocal Rank Fusion ($k=60$). |
-| 🥊 **Adversarial Debate Agent (`/debate`)** | Acts as an elite peer reviewer; presents arguments FOR vs AGAINST, uncovers hidden assumptions, stress-tests claims, and provides an empirical robustness verdict. |
-| ⚖️ **Comparative Meta-Analyst (`/compare`)** | Contrasts methodologies, datasets, benchmarks, and efficiency/accuracy trade-offs side-by-side across multiple indexed papers. |
-| 🔮 **Theoretical Futurist Agent (`/predict`)** | Analyzes fundamental mechanics, mathematical bottlenecks, scaling ceilings, and projects 3–5 year industry trajectories. |
-| 🔄 **Architecture & Workflow Agent (`/workflow`)** | Reconstructs computational data pipelines as interactive **Mermaid.js flowcharts** and extracts ablation tables. |
-| 🛡️ **Semantic Bias & Objectivity Inspector** | Evaluates hedging vs overclaiming density, limitation disclosures, and empirical baseline diversity to assign an Objectivity Score (0–100). |
-| 🌐 **Cross-Paper Similarity Heatmap** | Computes pairwise cosine similarity between document centroid vectors (derived from 384-dimensional chunk embeddings). |
-| ⚡ **Live Discourse Tension Monitor** | Dynamically tracks which academic sections are under scrutiny and measures query tone (Adversarial, Technical, Comparative, Exploratory). |
-| 📌 **Strict Citation Integrity** | Every retrieved passage, synthesized response, and local fallback cites exact paper titles, section headings, and page numbers. |
-| 🖥️ **Obsidian Glassmorphism UI** | Modern Microsoft Fluent 2 & Google Material You inspired dark canvas, custom typography (`Plus Jakarta Sans` & `JetBrains Mono`), and reactive chips. |
+| :--- | :--- |
+| **Validated PDF Ingestion** | Checks `.pdf` extension, `%PDF-` header bytes, non-empty size, `MAX_PDF_SIZE_MB` (default 50 MB), and `MAX_PDF_PAGES` (default 500 pages). |
+| **Hybrid Retrieval + RRF** | Dense cosine search (`all-MiniLM-L6-v2` + ChromaDB HNSW) and sparse `BM25Okapi` search merged via **Reciprocal Rank Fusion** (`k = 60`). |
+| **Cross-Encoder Re-ranking** | Re-scores fused candidates using `cross-encoder/ms-marco-TinyBERT-L-2-v2`. Falls back to the RRF fusion order if unavailable. |
+| **Role-Prompted Agents** | Single Google Gemini model (`gemini-3.5-flash-lite`, with fallback to `gemini-3.8-flash` / `gemini-3.5-flash` / `gemini-3.1-flash-lite`) invoked with role-specific prompts for `/debate`, `/compare`, `/summarize`, `/predict`, and default Q&A. |
+| **Multi-Stage `/workflow` Agent** | 7-stage evidence-grounded workflow engine: LLM intent classifier (9 intents), parallel multi-query decomposition, section-aware hybrid re-ranking + neighbor expansion, structured JSON extraction, directed graph builder & validator (bounded 2-retry self-correction), deterministic Python → Mermaid.js renderer (`Overview`/`Detailed`/`Evidence`/`JSON` tabs, `.mmd`/`.json`/`.svg`/`.png` downloads, fullscreen), and cached follow-ups (`simplify`, `expand`, `explain node N4`). |
+| **Conversation Memory** | Sliding window keeps the last 5 turns (answers truncated to 500 chars), sends history to Gemini, and augments short/referential follow-up queries for retrieval. |
+| **Paper Analysis Dashboard** | Heuristic tone distribution, section volume breakdown, reading-order tone trajectory, hedging/overclaiming/limitation/baseline counts, domain terms, session inquiry tracking, and cross-paper cosine similarity heatmap. |
+| **RAGAS-Style Proxy Evaluation** | Local monitoring metrics (proxy faithfulness, answer relevance, context precision, context recall) with claim-level overlap tables. |
+| **System Health** | Tracks operation counts, error rate, uptime, and average latency per operation. |
+| **Offline Fallback Mode** | Returns only retrieved passages with paper/page/section citations when the Gemini API is unavailable. No fabricated metrics or synthetic diagrams. |
 
 ---
 
-## 🏗️ System Architecture & Data Flow
+## Repository Structure
 
-```mermaid
-graph TD
-    A["📄 User Uploads PDF(s)"] --> B["pdfplumber: Page-by-Page Extraction"]
-    B --> C["Section Detection (Abstract, Methods, Results, etc.)"]
-    C --> D["Sliding-Window Chunking (1000 chars, 150 overlap)"]
-    D --> E1["Dense Path: SentenceTransformer (all-MiniLM-L6-v2)"]
-    D --> E2["Sparse Path: BM25Okapi In-Memory Corpus"]
-    E1 --> F["ChromaDB Vector Store (HNSW Cosine Index)"]
-    E2 --> G["Cached In-Memory Inverted Index"]
-
-    H["🔍 User Inquiry or Slash Command"] --> I["Query Encoding (384-dim Vector)"]
-    I --> J["ChromaDB Semantic Query (top 3×k candidates)"]
-    H --> K["BM25 Lexical Scoring (filtered > 0.0 overlap)"]
-    J --> L["Reciprocal Rank Fusion (RRF k=60)"]
-    K --> L
-    L --> M["Fused Context Chunks with Page Metadata"]
-    
-    M --> N{"Slash Command Router"}
-    N -->|"/debate"| O["DebateAgent (Peer Reviewer)"]
-    N -->|"/compare"| P["ComparisonAgent (Meta-Analyst)"]
-    N -->|"/predict"| Q["PredictionAgent (Futurist)"]
-    N -->|"/workflow"| R["WorkflowTableAgent (Architect)"]
-    N -->|"Standard Q&A"| S["Grounded Research Assistant"]
-    
-    O & P & Q & R & S --> T["Anthropic Claude 3.5 Sonnet (API)"]
-    T -.->|Quota/Network Fallback| U["Local Grounded Synthesis Engine"]
-    T & U --> V["Streamlit UI + Interactive Mermaid Diagrams + Citations"]
-```
-
----
-
-## 🔬 Core Components & Implementation Details
-
-### 1. Ingestion & Token-Aligned Chunking (`core/engine.py`)
-- **PDF Extraction**: Uses `pdfplumber` to preserve multi-column formatting and layout integrity page by page.
-- **Section Detection**: Multi-line regex (`SECTION_PATTERN`) dynamically classifies chunks into academic sections (*Abstract*, *Introduction*, *Methodology*, *Experiments*, *Results*, *Limitations*, etc.).
-- **Token Window Alignment**: Chunk size is set strictly to `1000 characters` with `150 character overlap`. 1000 characters corresponds to ~200–240 WordPiece tokens, fitting safely within `all-MiniLM-L6-v2`'s 256-token context window to prevent silent tail truncation.
-- **Deterministic Deduplication**: Chunks are keyed via SHA-256 hashes (`paper_name + page + chunk_index + text[:40]`), preventing duplicate entries upon repeated uploads.
-
-### 2. Dense Semantic Search (`all-MiniLM-L6-v2`)
-- **Model**: Hugging Face's `sentence-transformers/all-MiniLM-L6-v2`.
-- **Dimensions**: 384-dimensional dense vectors.
-- **Execution**: Runs **100% locally on CPU/GPU** with zero external API calls. Downloaded and cached on first run.
-- **Vector Database**: **ChromaDB** (`PersistentClient`) configured with `{"hnsw:space": "cosine"}`.
-
-### 3. Sparse Lexical Search (`BM25Okapi`)
-- Uses `rank_bm25` over the tokenized corpus.
-- Employs an in-memory cache keyed by active document filters to guarantee sub-10ms query execution.
-- **Positive Overlap Filtering**: Automatically ignores chunks with BM25 scores $\le 0.0$ to prevent irrelevant keyword noise during rank fusion.
-
-### 4. Reciprocal Rank Fusion (RRF)
-Fuses the dense semantic candidates and sparse lexical candidates without needing score calibration:
-
-$$\text{RRF Score}(d) = \sum_{m \in \{\text{Dense}, \text{BM25}\}} \frac{1}{k + \text{rank}_m(d)}$$
-
-Where constant $k = 60$. Documents identified by both retrieval pipelines are elevated to the top, balancing conceptual paraphrasing with exact term precision.
-
-### 5. Multi-Agent Intelligence Plugins (`core/plugins.py`)
-- **`DebateAgent` (`/debate`)**: Constructs an adversarial academic debate examining core defenses versus hidden assumptions and baseline limitations.
-- **`ComparisonAgent` (`/compare`)**: Synthesizes side-by-side architectural matrices, points of divergence, and Pareto trade-offs (efficiency vs accuracy).
-- **`PredictionAgent` (`/predict`)**: Dissects theoretical mechanics, identifies systemic hardware/compute bottlenecks, and outlines 3–5 year trajectories.
-- **`WorkflowTableAgent` (`/workflow`)**: Generates syntactically clean `mermaid` code blocks that render into interactive visual flowcharts alongside ablation tables.
-
-### 6. Analytics & Bias Engine (`core/analytics.py`)
-- **Objectivity & Bias Analysis**: Scans for scientific hedging (`suggests that`, `hypothesize`), overclaiming superlatives (`flawless`, `unbeatable`, `superior in every`), and explicit limitation disclosures.
-- **Centroid Similarity Matrix**: Computes paper-level embedding centroids from ChromaDB to construct pairwise cosine similarity heatmaps.
-- **Author Stance Breakdown**: Categorizes document sentiment into *Optimistic*, *Cautious*, *Critical*, or *Neutral*.
-- **Dynamic Discourse Tension**: Tracks live user inquiries against academic sections to visualize real-time analytical scrutiny.
-
----
-
-## 📂 Repository File Structure
-
-```
+```text
 Researchradar/
-│
-├── app.py                     # Streamlit application, slash command routing & dashboard
-├── requirements.txt           # Production dependencies
-├── .env.example               # Template environment configuration
+├── app.py                        # Streamlit UI (Research Chat, Paper Analysis, System Health)
+├── requirements.txt              # Dependencies (google-genai, streamlit, chromadb, etc.)
+├── .env.example                  # Environment configuration template
+├── .streamlit/
+│   └── config.toml               # Dark theme & maxUploadSize = 50 MB
 │
 ├── core/
-│   ├── __init__.py            # Package initialization
-│   ├── engine.py              # PDF extraction, chunking, embeddings, ChromaDB & Hybrid RRF
-│   ├── plugins.py             # Debate, Comparison, Prediction & Workflow agent plugins
-│   ├── analytics.py           # Bias scoring, similarity matrix, stance & discourse metrics
-│   └── ui.py                  # Obsidian glassmorphism design system (CSS)
+│   ├── __init__.py               # Public package exports
+│   ├── config.py                 # Centralized settings & Gemini API key helper
+│   ├── engine.py                 # Ingestion & database management facade
+│   ├── ui.py                     # Minimal dark-theme CSS
+│   │
+│   ├── infra/                    # Cross-cutting infrastructure
+│   │   ├── __init__.py
+│   │   ├── logger.py             # Structured logging & @timed decorator
+│   │   ├── metrics.py            # Operation latency, error rate & uptime collector
+│   │   └── security.py           # PDF validation, 500-page limit, filename/input/HTML sanitization
+│   │
+│   ├── ingestion/                # Document ingestion & storage
+│   │   ├── __init__.py
+│   │   ├── pdf_processor.py      # pdfplumber extraction, heuristic sections, 1000/150 overlap
+│   │   ├── embedder.py           # all-MiniLM-L6-v2 singleton encoder (384-d)
+│   │   └── vector_store.py       # ChromaDB PersistentClient CRUD
+│   │
+│   ├── rag/                      # Hybrid retrieval & Gemini generation
+│   │   ├── __init__.py
+│   │   ├── retriever.py          # Dense ChromaDB + BM25Okapi + Reciprocal Rank Fusion (k=60)
+│   │   ├── reranker.py           # ms-marco-TinyBERT-L-2-v2 cross-encoder (RRF fallback)
+│   │   └── llm_handler.py        # Google Gemini API (google-genai) + passage-only offline fallback
+│   │
+│   ├── agents/                   # Role-prompted agents & routing
+│   │   ├── __init__.py
+│   │   ├── plugins.py            # Debate, Comparison, Summary, Prediction agents
+│   │   ├── query_router.py       # Slash-command router, paper detection & follow-up augmentation
+│   │   └── workflow/             # 7-stage evidence-grounded /workflow intelligence agent
+│   │       ├── __init__.py
+│   │       ├── agent.py          # Orchestrator + bounded 2-retry repair loop
+│   │       ├── intent_classifier.py
+│   │       ├── query_planner.py
+│   │       ├── section_ranker.py
+│   │       ├── context_builder.py
+│   │       ├── information_extractor.py
+│   │       ├── graph_builder.py
+│   │       ├── evidence_verifier.py
+│   │       ├── graph_validator.py
+│   │       ├── mermaid_generator.py
+│   │       ├── renderer.py       # Interactive Overview/Detailed/Evidence/JSON Streamlit UI
+│   │       ├── schemas.py
+│   │       └── prompts.py
+│   │
+│   └── evaluation/               # Paper analytics & RAGAS-style evaluation
+│       ├── __init__.py
+│       ├── analytics.py          # Heuristic tone, rigor, section, concept & similarity metrics
+│       └── ragas_eval.py         # RAGAS-style proxy evaluation & session tracker
+│
+├── memory/
+│   ├── __init__.py
+│   ├── conversation.py           # Sliding-window memory (last 5 turns, 500 chars/answer)
+│   └── workflow_cache.py         # Per-paper validated workflow JSON cache for follow-ups
+│
+├── tests/
+│   ├── test_pipeline.py          # Unit & integration tests
+│   └── test_workflow_agent.py    # 7-stage /workflow agent tests
+│
+├── docs/
+│   ├── architecture.md
+│   ├── folder_guide.md
+│   └── workflow.md
 │
 └── data/
-    └── chroma_db/             # Persistent ChromaDB vector storage (HNSW index)
+    ├── chroma_db/                # Persistent ChromaDB index (git-ignored)
+    ├── claims/
+    └── exports/
 ```
 
 ---
 
-## ⚡ Quick Start
-
-### 1. Prerequisites
-- Python 3.10 or higher
-- Git
-
-### 2. Clone and Setup Environment
+## Quick Start
 
 ```bash
-# Clone the repository
 git clone https://github.com/SHANip9/Researchradar.git
 cd Researchradar
 
-# Create virtual environment
 python -m venv venv
-
-# Activate virtual environment
 # Windows (PowerShell):
 .\venv\Scripts\Activate.ps1
 # macOS / Linux:
 source venv/bin/activate
 
-# Install dependencies
 pip install -r requirements.txt
-```
-
-### 3. Configure Environment Variables
-
-Copy `.env.example` to `.env`:
-
-```bash
 cp .env.example .env
 ```
 
-Edit `.env` to configure your keys:
+Edit `.env` with your Google Gemini API key (default model: `gemini-3.5-flash-lite`):
 
 ```env
-# Anthropic API Key (Optional — fallback local grounded RAG engine active if omitted)
-ANTHROPIC_API_KEY=your_anthropic_api_key_here
-
-# Model Selection (Default: Claude 3.5 Sonnet)
-CLAUDE_MODEL=claude-3-5-sonnet-20241022
+GEMINI_API_KEY=your-gemini-api-key
+GEMINI_MODEL=gemini-3.5-flash-lite
+GEMINI_FALLBACK_MODELS=gemini-3.8-flash,gemini-3.5-flash,gemini-3.1-flash-lite
+GEMINI_USE_VERTEXAI=false
 ```
 
-> **Note:** If `ANTHROPIC_API_KEY` is not provided or quota runs out, ResearchRadar will automatically run in **Local Grounded RAG mode** with full citation and quote extraction capabilities.
-
-### 4. Run the Application
+Run the app:
 
 ```bash
 streamlit run app.py
 ```
 
-The application will launch in your browser at `http://localhost:8501`.
+Open `http://localhost:8501`.
+
+### Slash Commands
+
+| Command | Purpose |
+| :--- | :--- |
+| `/debate <your stance>` | Argues the opposite stance using retrieved paper passages |
+| `/compare <A vs B>` | Contrasts methods, results, and trade-offs across topics or papers |
+| `/workflow <aspect>` | Reconstructs pipeline as a Mermaid flowchart and extracts reported tables |
+| `/summarize [paper]` | Produces a structured summary of the paper |
+| `/predict <topic>` | Discusses documented limitations and plausible 3–5 year directions |
+| *Plain question* | Grounded Q&A with paper-and-page citations |
 
 ---
 
-## 💡 How to Use ResearchRadar
+## Running Tests
 
-### 1. Ingest Documents
-1. In the left sidebar, upload one or more academic research PDFs.
-2. The engine will extract pages, generate section-tagged chunks, compute 384-dimensional embeddings, and store them in ChromaDB.
-3. Manage indexed papers or reset the database directly from the sidebar.
-
-### 2. Interactive Research Chat & Slash Commands
-Use the main chat input to ask direct questions or trigger specialized agents:
-
-| Command | Action | Example |
-|:---|:---|:---|
-| `/debate <claim>` | Trigger adversarial peer review sparring | `/debate The architecture scales linearly with minimal compute overhead` |
-| `/compare <topic>` | Compare methodologies across indexed papers | `/compare Compare attention mechanisms and memory bottlenecks` |
-| `/predict <inquiry>` | Forecast theoretical scaling & 3-5 yr trends | `/predict What are the theoretical hardware limits of this model?` |
-| `/workflow <aspect>` | Extract Mermaid flowchart & ablation table | `/workflow Reconstruct the complete training pipeline and ablation metrics` |
-| *Direct Question* | Grounded research Q&A with citations | *What datasets were used to evaluate baseline performance?* |
-
-### 3. Dynamic Semantic Dashboard
-Switch to the **Dynamic Semantic & Bias Dashboard** tab to view:
-- **Paper Objectivity Rating**: Claim-to-caution ratio and limitation transparency.
-- **Cross-Paper Heatmap**: Pairwise cosine similarity matrix computed directly from chunk embeddings.
-- **Dynamic Section Scrutiny**: Real-time breakdown of which paper sections your questions are targeting.
-- **Author Stance Distribution**: Breakdown of optimistic vs cautious assertions.
+```bash
+python -m unittest discover -s tests -v
+```
 
 ---
 
-## 🎯 Technologies Used
+## RAGAS-Style Proxy Evaluation
 
-- **Language & Frameworks**: Python 3.10+, Streamlit
-- **Vector Search & Storage**: ChromaDB (`PersistentClient`, HNSW Cosine Index)
-- **Local Embeddings**: Hugging Face `sentence-transformers` (`all-MiniLM-L6-v2`)
-- **Lexical Search**: `rank-bm25` (BM25Okapi)
-- **PDF Extraction**: `pdfplumber`
-- **LLM Reasoning**: Anthropic Claude 3.5 Sonnet via `anthropic` SDK
-- **Data Analytics & Math**: NumPy, Pandas
-- **Visualizations**: Plotly Express, Mermaid.js (via Streamlit HTML components)
+- **Faithfulness (proxy):** `0.65 * cross_encoder_relevance + 0.35 * word_overlap` per extracted claim (`word_overlap` alone if cross-encoder unavailable). Scores `>= 0.70` count as `1.0`, `>= 0.45` as `0.75`, otherwise `0.0`.
+- **Answer Relevance (proxy):** Embedding cosine similarity + cross-encoder relevance (when available) scaled by a short-answer length factor.
+- **Context Precision (proxy):** Average precision (`AP@K`) over retrieved chunks meeting relevance thresholds.
+- **Context Recall (proxy):** Share of discriminative query keywords found in the retrieved passages.
+- **Composite Score (0–100):** `100 * (0.35 * faithfulness + 0.25 * answer_relevance + 0.25 * context_precision + 0.15 * context_recall)`.
+- **Limitation:** These are reference-free monitoring proxies, not a human-labelled benchmark. The cross-encoder measures relevance, not logical entailment.
 
 ---
 
-## 📄 License
+## Limitations
 
-This project is licensed under the [MIT License](LICENSE).
+- Only PDFs containing an extractable text layer are supported (scanned PDFs require OCR).
+- Multi-column reading order and inter-word spacing from `pdfplumber` are not guaranteed on tightly typeset PDFs.
+- Embedded PDF architecture figures are not parsed visually (text-only extraction; multimodal figure extraction is future work). The `/workflow` agent flags referenced figures when detected in text.
+- Section labels are heuristic and applied once per page.
+- Dashboard indicators (tone, objectivity, rigor, composite score) are heuristic reading aids, not expert judgements.
+- Full answer generation requires internet access and a valid `GEMINI_API_KEY`.
+- Offline mode displays retrieved passages only and does not perform language-model reasoning.
+- Single-user local prototype; formal quantitative benchmarking (`Hit@k`, `MRR`, citation accuracy) is future work.
+
+---
+
+## References & Attribution
+
+- Hybrid BM25 + dense retrieval + cross-encoder re-ranking architecture inspired by [`abh2050/hybrid_rag_with_bm25_reranker`](https://github.com/abh2050/hybrid_rag_with_bm25_reranker).
+- Cormack, Clarke & Büttcher (2009), *Reciprocal Rank Fusion Outperforms Condorcet and Individual Rank Learning Methods*.
+- Robertson & Zaragoza (2009), *The Probabilistic Relevance Framework: BM25 and Beyond*.
+- Lewis et al. (2020), *Retrieval-Augmented Generation for Knowledge-Intensive NLP Tasks*.
+- Nogueira & Cho (2019), *Passage Re-ranking with BERT*.
+- Es et al. (2023), *RAGAS: Automated Evaluation of Retrieval Augmented Generation*.
+
+---
+
+## License
+
+MIT License — see [LICENSE](LICENSE).

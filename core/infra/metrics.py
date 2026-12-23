@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 
 from core.config import APP_NAME, APP_VERSION
-from core.logger import get_logger
+from core.infra.logger import get_logger
 
 log = get_logger("metrics")
 

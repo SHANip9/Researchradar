@@ -1,126 +1,64 @@
 # ResearchRadar — System Architecture
 
-## Overview
+ResearchRadar is organized into five cohesive subpackages inside `core/` (`infra`, `ingestion`, `rag`, `agents`, `evaluation`), coordinated by `core/engine.py` and rendered by `app.py`.
 
-ResearchRadar is an **Autonomous Research RAG (Retrieval-Augmented Generation) & Multi-Agent Intelligence System** for academic literature and technical documentation.
-
-Instead of passing monolithic documents directly to an LLM (costly, high-latency, context truncation), ResearchRadar processes PDF documents into semantically partitioned, section-aware chunks stored inside a persistent vector database (ChromaDB) and an inverted lexical index (BM25Okapi).
-
-Retrieval combines dense semantic embeddings and sparse lexical matching fused via **Reciprocal Rank Fusion (RRF)**. Queries are routed dynamically to specialized multi-agent plugins (`/debate`, `/compare`, `/predict`, `/workflow`) or direct grounded Q&A, strictly cited against page numbers and sections.
-
----
-
-## 🏗️ High-Level System Architecture
+## High-Level Architecture
 
 ```mermaid
 graph TD
-    subgraph Ingestion Pipeline
-        A["📄 Research PDF Upload"] --> B["core/security.py<br/>(Header & Size Validation)"]
-        B --> C["core/pdf_processor.py<br/>(PDFPlumber Extraction & Section Detection)"]
-        C --> D["core/pdf_processor.py<br/>(Sliding-Window Token Chunking)"]
-        D --> E["core/embedder.py<br/>(all-MiniLM-L6-v2 384-dim)"]
-        E --> F[("ChromaDB Vector Store<br/>(HNSW Cosine Index)")]
+    subgraph UI ["Streamlit UI (app.py)"]
+        U1["Research Chat"]
+        U2["Paper Analysis (Profile + Evaluation)"]
+        U3["System Health"]
     end
 
-    subgraph Query & Multi-Agent Pipeline
-        G["💬 User Query / Slash Command"] --> H["core/security.py<br/>(Sanitization & Validation)"]
-        H --> I["core/query_router.py<br/>(Slash Command Router)"]
-        I --> J["core/retriever.py<br/>(Dense ChromaDB + Sparse BM25)"]
-        J --> K["core/retriever.py<br/>(Reciprocal Rank Fusion k=60)"]
-        K --> L["core/plugins.py<br/>(Debate / Compare / Predict / Workflow)"]
-        L --> M["core/llm_handler.py<br/>(Claude 3.5 Sonnet / Local Grounded Synthesis)"]
-        M --> N["memory/conversation.py<br/>(Sliding-Window Context Memory)"]
-        N --> O["🖥️ Streamlit Obsidian-Slate UI<br/>(Chat Console + Dynamic Dashboard)"]
+    subgraph Agents ["core/agents/ & memory/"]
+        R1["query_router.py (Routing + Follow-Up Augmentation)"]
+        R2["plugins.py (Role-Prompted Agents)"]
+        R3["memory/conversation.py (Last 5 Turns)"]
     end
+
+    subgraph RAG ["core/rag/"]
+        RET1["retriever.py (Dense + BM25 + RRF k=60)"]
+        RET2["reranker.py (ms-marco-TinyBERT-L-2-v2)"]
+        GEN1["llm_handler.py (Google Gemini: gemini-3.5-flash-lite)"]
+        GEN2["Offline Fallback (Retrieved Passages Only)"]
+    end
+
+    subgraph Ingestion ["core/ingestion/ & core/engine.py"]
+        I1["pdf_processor.py (pdfplumber, 1000/150 overlap)"]
+        I2["embedder.py (all-MiniLM-L6-v2, 384-d)"]
+        I3["vector_store.py (ChromaDB HNSW cosine)"]
+    end
+
+    subgraph Eval ["core/evaluation/ & core/infra/"]
+        E1["analytics.py (Heuristic Indicators & Similarity)"]
+        E2["ragas_eval.py (RAGAS-Style Proxy Scores)"]
+        INF["logger.py, metrics.py, security.py"]
+    end
+
+    UI --> Agents
+    UI --> INF
+    Agents --> RET1
+    RET1 --> RET2
+    RET2 --> GEN1
+    GEN1 -.->|"No key / API error"| GEN2
+    I1 --> I2 --> I3 --> RET1
+    GEN1 --> E2
+    GEN2 --> E2
+    E1 --> U2
+    E2 --> U2
+    INF --> U3
 ```
 
----
+## Subpackage Responsibilities
+- **`core/infra/`**: Logging (`logger.py`), in-process metrics (`metrics.py`), and PDF/input/HTML security (`security.py`).
+- **`core/ingestion/`**: `pdfplumber` extraction with 500-page enforcement (`pdf_processor.py`), local MiniLM embeddings (`embedder.py`), and ChromaDB CRUD (`vector_store.py`).
+- **`core/rag/`**: Dense + BM25 + RRF (`k=60`) retrieval (`retriever.py`), cross-encoder re-ranking with RRF fallback (`reranker.py`), and Google Gemini (`google-genai`) synthesis with passage-only offline fallback (`llm_handler.py`).
+- **`core/agents/`**: Role-prompted single-model agents (`plugins.py`), slash-command router with follow-up augmentation (`query_router.py`), and the 7-stage evidence-grounded `/workflow` intelligence agent (`workflow/`): intent classification -> multi-query planning -> section-aware hybrid retrieval (`0.55*hybrid + 0.25*section + 0.10*coverage + 0.10*context`) with neighbor expansion -> structured JSON extraction -> directed graph builder & validator (bounded 2-retry self-correction) -> deterministic Python-to-Mermaid.js rendering -> interactive Streamlit card with SVG/PNG/MMD/JSON downloads and cached follow-ups.
+- **`core/evaluation/`**: Heuristic paper analytics (`analytics.py`) and RAGAS-style proxy metrics (`ragas_eval.py`).
+- **`memory/`**: Bounded 5-turn sliding-window conversation history (`conversation.py`) and per-paper validated workflow JSON cache (`workflow_cache.py`).
+- **`core/engine.py`**: High-level facade for `ingest_paper`, `delete_paper`, and `clear_database` (keeps BM25 cache synchronized).
 
-## 🔄 Dual Pipeline Breakdown
-
-### Pipeline 1: Indexing & Knowledge Base Ingestion
-
-Runs whenever one or more PDF research papers are uploaded:
-
-1. **Security & Header Validation (`core/security.py`)**:
-   - Validates file extensions (`.pdf`).
-   - Restricts file sizes to configurable thresholds (default: 50MB).
-   - Validates `%PDF-` magic header bytes to block spoofed or corrupted payloads.
-2. **Page Extraction & Section Detection (`core/pdf_processor.py`)**:
-   - Uses `pdfplumber` to extract page-by-page text.
-   - Detects standard academic section headers (`Abstract`, `Introduction`, `Methodology`, `Results`, `Limitations`, `Conclusion`, `References`).
-3. **Sliding-Window Token Chunking (`core/pdf_processor.py`)**:
-   - Splits text into target chunks (1000 characters ≈ 200–240 tokens), fitting strictly within the embedding model's 256-token context window.
-   - Applies an overlap of 150 characters with paragraph-aware splitting to preserve semantic cohesion.
-   - Emits collision-resistant chunk IDs (`hashlib.sha256`).
-4. **Local Vector Embedding (`core/embedder.py`)**:
-   - Encodes text chunks into 384-dimensional normalized vectors using `all-MiniLM-L6-v2`.
-5. **Persistent Vector Indexing (`core/vector_store.py`)**:
-   - Writes chunk embeddings, document text, and metadata to ChromaDB (`data/chroma_db/`) under the `researchradar_v3` collection.
-
----
-
-### Pipeline 2: Query, Hybrid Retrieval & Multi-Agent Reasoning
-
-Runs on every question or slash command:
-
-1. **Input Sanitization & Routing (`core/query_router.py`)**:
-   - Cleans control characters and bounds query length.
-   - Detects Codex-style slash commands:
-     - `/debate <claim>`: Adversarial debate agent (arguments for vs against, hidden assumptions, robustness scoring).
-     - `/compare <topic>`: Comparative meta-analyst (multi-paper matrix, points of divergence, consensus, trade-offs).
-     - `/predict <inquiry>`: Technical futurist (theoretical mechanics, scaling bottlenecks, 3–5 year horizons).
-     - `/workflow <aspect>`: Architecture systems engineer (Mermaid visual flowchart + ablation table extraction).
-     - Plain text queries: Default grounded research Q&A.
-2. **Hybrid Retrieval (`core/retriever.py`)**:
-   - **Dense Semantic Retrieval**: Computes cosine similarity in ChromaDB.
-   - **Sparse Lexical Retrieval**: In-memory cached `BM25Okapi` filters exact terminology matches.
-   - **Reciprocal Rank Fusion (RRF)**: Combines rankings using:
-     $$\text{RRF Score} = \frac{1}{60 + \text{rank}_{\text{semantic}}} + \frac{1}{60 + \text{rank}_{\text{bm25}}}$$
-3. **Synthesis & Grounded Citations (`core/llm_handler.py`)**:
-   - Sends strictly grounded system prompts and top-k context passages to **Claude 3.5 Sonnet**.
-   - If Anthropic API quota or keys are unavailable, automatically falls back to **Local Grounded Synthesis**, extracting real verified citations with zero runtime failure.
-4. **Conversation Memory (`memory/conversation.py`)**:
-   - Stores up to 5 Q&A interaction turns in a bounded sliding window for contextual follow-ups.
-
----
-
-## 📊 Dynamic Semantic & Bias Analytics (`core/analytics.py`)
-
-ResearchRadar includes an analytical dashboard engine operating over the indexed corpus and user inquiry session:
-
-- **Semantic Bias & Objectivity Inspector**:
-  - Evaluates author claim-to-caution ratios.
-  - Measures scientific hedging density vs superlative overclaiming.
-  - Verifies disclosure of limitations and empirical baselines.
-- **Cross-Paper Cosine Similarity Heatmap**:
-  - Computes pairwise cosine similarity across aggregated document vectors.
-- **Stance & Tone Distribution**:
-  - Classifies passages into Optimistic, Cautious, Critical, and Neutral stances.
-- **Live Inquiry Semantic Scrutiny**:
-  - Measures dynamic discourse tension based on user question framing and agent debates.
-  - Maps inquiry scrutiny percentages across academic sections.
-
----
-
-## 🛡️ Enterprise Security & Observability
-
-- **Centralized Configuration (`core/config.py`)**: Single source of truth for paths, model parameters, and rate/size bounds.
-- **Defensive Validation (`core/security.py`)**: Magic byte PDF verification, path traversal prevention, HTML output escaping.
-- **Structured Logging (`core/logger.py`)**: Standardized timestamps, module context, and latency decorators (`@timed`).
-- **Operational Metrics (`core/metrics.py`)**: In-memory telemetry tracking request counts, error rates, operation latency percentiles, and uptime health.
-
----
-
-## 📦 Technology Stack Summary
-
-| Layer | Technology | Purpose |
-|---|---|---|
-| **User Interface** | Streamlit + Plotly | Obsidian-slate responsive interface with acrylic cards |
-| **PDF Extraction** | PDFPlumber | Page-aware multi-column PDF text parser |
-| **Embeddings** | SentenceTransformers (`all-MiniLM-L6-v2`) | Local, fast, 384-dimensional dense vectors |
-| **Vector Store** | ChromaDB (HNSW Cosine) | Persistent disk-backed vector database |
-| **Keyword Search** | BM25Okapi (`rank-bm25`) | In-memory cached sparse inverted index |
-| **Rank Fusion** | Reciprocal Rank Fusion (RRF, $k=60$) | Fuses dense and sparse rankings |
-| **LLM Reasoning** | Anthropic Claude 3.5 Sonnet | Instruction-followed research synthesis |
-| **Diagrams** | Mermaid.js | Sandboxed client-side visual architecture diagrams |
+## Attribution
+Hybrid BM25 + dense retrieval + cross-encoder re-ranking design inspired by `https://github.com/abh2050/hybrid_rag_with_bm25_reranker`.

@@ -44,7 +44,7 @@ def get_logger(module_name: str) -> logging.Logger:
 
     Usage::
 
-        from core.logger import get_logger
+        from core.infra.logger import get_logger
         log = get_logger(__name__)
     """
     return _create_logger(f"{APP_NAME}.{module_name}")

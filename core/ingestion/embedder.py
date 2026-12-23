@@ -10,7 +10,7 @@ import numpy as np
 from sentence_transformers import SentenceTransformer
 
 from core.config import EMBEDDING_MODEL_NAME
-from core.logger import get_logger, timed
+from core.infra.logger import get_logger, timed
 
 log = get_logger("embedder")
 

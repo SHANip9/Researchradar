@@ -1,88 +1,58 @@
 # ResearchRadar — End-to-End Workflow
 
-This document traces the complete execution flow from PDF upload to answer synthesis and dynamic analytical inspection.
-
----
-
-## Part 1: Document Ingestion Pipeline
+## 1. Upload-Time Ingestion Flow
 
 ```mermaid
 sequenceDiagram
     autonumber
     actor User
-    participant UI as Streamlit UI (app.py)
-    participant Sec as Security (core/security.py)
-    participant PDF as PDF Processor (core/pdf_processor.py)
-    participant Emb as Embedder (core/embedder.py)
-    participant VStore as Vector Store (core/vector_store.py)
+    participant UI as app.py
+    participant Sec as core/infra/security.py
+    participant Eng as core/engine.py
+    participant PDF as core/ingestion/pdf_processor.py
+    participant Emb as core/ingestion/embedder.py
+    participant DB as core/ingestion/vector_store.py
+    participant Ret as core/rag/retriever.py
 
-    User->>UI: Upload research paper (e.g. paper.pdf)
-    UI->>Sec: validate_pdf_upload(file)
-    Note over Sec: Verifies file size, extension (.pdf)<br/>& %PDF- magic bytes
-    Sec-->>UI: Validation OK
-    UI->>PDF: extract_pdf(tmp_path)
-    PDF-->>UI: Dict of page numbers & text
-    UI->>PDF: chunk_document(pages, paper_name)
-    Note over PDF: Sliding window (1000 chars, 150 overlap)<br/>Section detection & unique SHA256 chunk IDs
-    PDF-->>UI: Structured chunk objects
-    UI->>Emb: embed_texts(chunk_texts)
-    Emb-->>UI: 384-dimensional normalized vectors
-    UI->>VStore: upsert_chunks(ids, docs, metas, vectors)
-    VStore-->>UI: Ingestion complete
-    UI-->>User: Paper indexed successfully (chunk count displayed)
+    User->>UI: Upload PDF file
+    UI->>Sec: sanitize_filename + validate_pdf_upload (ext, <=50MB, %PDF-)
+    UI->>Eng: ingest_paper(tmp_path, paper_name)
+    Eng->>PDF: extract_pdf (enforces <=500 pages)
+    PDF->>PDF: detect_section (per page) + chunk_document (1000 chars, <=150 overlap)
+    Eng->>Emb: embed_texts (all-MiniLM-L6-v2, 384-d)
+    Eng->>DB: upsert_chunks (ChromaDB HNSW cosine)
+    Eng->>Ret: clear_bm25_cache()
+    UI-->>User: Displays indexed paper and chunk count
 ```
 
----
-
-## Part 2: Query Processing & Hybrid Multi-Agent Retrieval
+## 2. Query & Synthesis Flow
 
 ```mermaid
 sequenceDiagram
     autonumber
     actor User
-    participant UI as Streamlit UI (app.py)
-    participant Router as Router (core/query_router.py)
-    participant Ret as Retriever (core/retriever.py)
-    participant Chroma as ChromaDB Vector Store
-    participant BM25 as In-Memory BM25 Index
-    participant Agent as Agent Plugin (core/plugins.py)
-    participant LLM as LLM Handler (core/llm_handler.py)
-    participant Mem as Memory (memory/conversation.py)
+    participant UI as app.py
+    participant Mem as memory/conversation.py
+    participant Router as core/agents/query_router.py
+    participant Ret as core/rag/retriever.py
+    participant RR as core/rag/reranker.py
+    participant LLM as core/rag/llm_handler.py
+    participant Eval as core/evaluation/ragas_eval.py
 
-    User->>UI: Enter query (e.g. "/debate Scaling limits" or direct Q&A)
-    UI->>Router: parse_and_route_query(user_query, active_filter)
-    Router->>Agent: Invoke DebateAgent / Compare / Predict / Workflow / QA
-    Agent->>Ret: hybrid_search(query, top_k=8, paper_filter)
-    
-    par Dense Search
-        Ret->>Chroma: Cosine similarity query (top candidates)
-        Chroma-->>Ret: Ranked semantic chunks
-    and Sparse Search
-        Ret->>BM25: BM25Okapi keyword scoring
-        BM25-->>Ret: Ranked lexical chunks
+    User->>UI: Enter query or slash command
+    UI->>Mem: get_history_prompt() & get_last_user_query()
+    UI->>Router: parse_and_route_query(q, filter, papers, history, prev_query)
+    Router->>Ret: hybrid_search(augmented_query)
+    Ret->>Ret: Dense ChromaDB + BM25Okapi -> RRF (k=60)
+    Ret->>RR: rerank_candidates(query, fused_candidates)
+    RR-->>Ret: Cross-encoder scores (or RRF order if unavailable)
+    Router->>LLM: generate_llm_response(system_prompt, user_prompt, chunks, history)
+    alt Valid GEMINI_API_KEY
+        LLM-->>Router: Google Gemini response (gemini-3.5-flash-lite)
+    else Key missing or API error
+        LLM-->>Router: Offline fallback (retrieved passages only)
     end
-
-    Note over Ret: Reciprocal Rank Fusion (k=60)<br/>score = 1/(60+rank_sem) + 1/(60+rank_bm25)
-    Ret-->>Agent: Top-K fused context chunks
-
-    Agent->>LLM: generate_llm_response(system_prompt, prompt, chunks)
-    alt Claude API Available
-        LLM->>LLM: Call Claude 3.5 Sonnet API
-    else API Key Missing / Quota Exceeded
-        LLM->>LLM: Local Grounded Persona Synthesis with verified page citations
-    end
-    LLM-->>Agent: Synthesized response + citation metadata
-    Agent-->>UI: Rendered response
-    UI->>Mem: add_turn(user_query, response, agent)
-    UI-->>User: Display markdown response, citations & interactive Mermaid diagrams
+    Router->>Eval: evaluate_rag_response(q, content, chunks)
+    UI->>Mem: add_turn(q, content, agent)
+    UI-->>User: Renders answer, citations, diagram (if any) & proxy scores
 ```
-
----
-
-## Part 3: Live Discourse & Semantic Analytics
-
-When the user explores the **Dynamic Semantic & Bias Dashboard**:
-1. `core/analytics.py` analyzes the author's claim-to-caution ratio (measuring scientific hedging phrases vs overclaiming superlatives).
-2. Computes the **Methodological Rigor Breakdown** (empirical baseline references and limitation disclosures).
-3. Evaluates **Dynamic Discourse Tension** by mapping inquiry stances (Adversarial, Technical, Comparative, Exploratory) against the paper's academic sections.
-4. Computes cross-paper cosine similarity matrices displayed as interactive Plotly heatmaps.

@@ -1,52 +1,49 @@
 """
-core/engine.py — Unified Façade for Research RAG and Multi-Agent Orchestration.
+core/engine.py — Unified Facade for Research RAG Ingestion & Retrieval.
 
-This module acts as the backward-compatible entry point, delegating to specialized
-modular sub-components (pdf_processor, embedder, vector_store, retriever, llm_handler).
+Delegates to specialized subpackages (infra, ingestion, rag) and keeps the
+BM25 cache synchronized on writes, deletions, and resets.
 """
 
 from core.config import (
-    PROJECT_ROOT,
     CHROMA_DB_PATH,
+    CHUNK_OVERLAP,
+    CHUNK_SIZE,
     COLLECTION_NAME,
     EMBEDDING_MODEL_NAME,
-    CHUNK_SIZE,
-    CHUNK_OVERLAP,
-    ANTHROPIC_API_KEY,
-    CLAUDE_MODEL,
+    GEMINI_API_KEY,
+    GEMINI_MODEL,
     LLM_MAX_TOKENS,
-    RRF_K
+    PROJECT_ROOT,
+    RRF_K,
 )
-from core.logger import get_logger, timed
-from core.metrics import metrics
-from core.embedder import get_embed_model, embed_texts, embed_query
-from core.pdf_processor import (
+from core.infra.logger import get_logger, timed
+from core.infra.metrics import metrics
+from core.ingestion.embedder import embed_query, embed_texts, get_embed_model
+from core.ingestion.pdf_processor import (
     KNOWN_SECTIONS,
-    extract_pdf,
+    chunk_document,
     detect_section as detect_section_for_page,
-    chunk_document
+    extract_pdf,
 )
-from core.vector_store import (
-    get_collection,
+from core.ingestion.vector_store import (
+    clear_all as _clear_all_vectors,
+    delete_by_paper as _delete_by_paper,
     get_all_chunks,
+    get_collection,
     get_indexed_papers,
-    delete_by_paper as delete_paper,
-    clear_all as clear_database,
-    upsert_chunks
+    upsert_chunks,
 )
-from core.retriever import (
-    hybrid_search,
-    clear_bm25_cache
-)
-from core.reranker import rerank_candidates
-from core.llm_handler import generate_llm_response
+from core.rag.llm_handler import generate_llm_response
+from core.rag.reranker import rerank_candidates
+from core.rag.retriever import clear_bm25_cache, hybrid_search
 
 log = get_logger("engine")
 
 
 @timed
 def ingest_paper(pdf_path: str, paper_name: str, metadata: dict | None = None) -> int:
-    """Full ingestion pipeline: PDF extraction → chunking → embedding → ChromaDB."""
+    """Full ingestion pipeline: PDF extraction -> chunking -> embedding -> ChromaDB."""
     pages = extract_pdf(pdf_path)
     if not pages:
         raise ValueError(f"Could not extract readable text from '{paper_name}'.")
@@ -71,9 +68,21 @@ def ingest_paper(pdf_path: str, paper_name: str, metadata: dict | None = None) -
         ids=[c["id"] for c in chunks],
         documents=texts,
         metadatas=metadatas,
-        embeddings=embeddings.tolist()
+        embeddings=embeddings.tolist(),
     )
 
     clear_bm25_cache()
     log.info("Successfully ingested paper '%s' (%d chunks)", paper_name, len(chunks))
     return len(chunks)
+
+
+def delete_paper(paper_name: str) -> None:
+    """Deletes a paper from ChromaDB and clears the BM25 index cache."""
+    _delete_by_paper(paper_name)
+    clear_bm25_cache()
+
+
+def clear_database() -> None:
+    """Removes all papers from ChromaDB and clears the BM25 index cache."""
+    _clear_all_vectors()
+    clear_bm25_cache()

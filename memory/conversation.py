@@ -45,6 +45,10 @@ class ConversationMemory:
 
         return "\n\n".join(formatted_turns)
 
+    def get_last_user_query(self) -> str:
+        """Returns the most recent user query, or an empty string if none exists."""
+        return self.turns[-1].user_query if self.turns else ""
+
     def clear(self) -> None:
         """Clears memory history."""
         self.turns.clear()

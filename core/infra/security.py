@@ -8,8 +8,13 @@ the processing pipeline without validation.
 import re
 from pathlib import Path
 
-from core.config import ALLOWED_EXTENSIONS, MAX_PDF_SIZE_MB, MAX_QUERY_LENGTH
-from core.logger import get_logger
+from core.config import (
+    ALLOWED_EXTENSIONS,
+    MAX_PDF_PAGES,
+    MAX_PDF_SIZE_MB,
+    MAX_QUERY_LENGTH,
+)
+from core.infra.logger import get_logger
 
 log = get_logger("security")
 
@@ -29,7 +34,7 @@ def validate_pdf_upload(file_obj) -> None:
     Raises:
         ValidationError: If any check fails.
     """
-    filename = getattr(file_obj, "name", "")
+    filename = sanitize_filename(getattr(file_obj, "name", ""))
     ext = Path(filename).suffix.lower()
 
     if ext not in ALLOWED_EXTENSIONS:
@@ -60,11 +65,30 @@ def validate_pdf_upload(file_obj) -> None:
     log.info("PDF validated: %s (%.1f MB)", filename, size_mb)
 
 
+def validate_pdf_page_count(page_count: int) -> None:
+    """Validates that a PDF does not exceed the configured page limit.
+
+    Raises:
+        ValidationError: If ``page_count`` exceeds ``MAX_PDF_PAGES``.
+    """
+    if page_count > MAX_PDF_PAGES:
+        raise ValidationError(
+            f"PDF has {page_count} pages, exceeding the maximum allowed limit of {MAX_PDF_PAGES} pages."
+        )
+
+
 # ─── Filename Sanitization ────────────────────────────────────
 def sanitize_filename(filename: str) -> str:
-    """Strips dangerous characters from a filename while keeping it readable."""
-    sanitized = re.sub(r"[^\w\s\-.]", "_", filename).strip()
-    return sanitized or "unnamed_document.pdf"
+    """Strips path components and dangerous characters from a filename."""
+    if not filename or not isinstance(filename, str):
+        return "unnamed_document.pdf"
+    base = Path(filename.replace("\\", "/")).name
+    sanitized = re.sub(r"[^\w\s\-.]", "_", base)
+    sanitized = re.sub(r"\.{2,}", ".", sanitized)
+    sanitized = re.sub(r"\s+", " ", sanitized).strip(" .")
+    if not sanitized:
+        return "unnamed_document.pdf"
+    return sanitized
 
 
 # ─── User Input Sanitization ─────────────────────────────────
@@ -73,7 +97,7 @@ def sanitize_user_input(text: str, max_length: int = MAX_QUERY_LENGTH) -> str:
     if not text or not isinstance(text, str):
         return ""
     text = text[:max_length].strip()
-    # Remove null bytes and non-printable control characters (keep \\n, \\t)
+    # Remove null bytes and non-printable control characters (keep \n, \t)
     text = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]", "", text)
     return text
 
@@ -81,11 +105,13 @@ def sanitize_user_input(text: str, max_length: int = MAX_QUERY_LENGTH) -> str:
 # ─── HTML Sanitization ────────────────────────────────────────
 def sanitize_html(text: str) -> str:
     """Escapes HTML special characters to prevent XSS in rendered content."""
+    if text is None:
+        return ""
     return (
-        text.replace("&", "&amp;")
+        str(text)
+        .replace("&", "&amp;")
         .replace("<", "&lt;")
         .replace(">", "&gt;")
         .replace('"', "&quot;")
         .replace("'", "&#x27;")
     )
-

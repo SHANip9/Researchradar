@@ -7,45 +7,48 @@ rest of the codebase never touches database internals directly.
 """
 
 import os
+import threading
+from typing import Any
 
 import chromadb
 from chromadb.config import Settings
 
 from core.config import CHROMA_DB_PATH, COLLECTION_NAME
-from core.logger import get_logger, timed
-from core.metrics import metrics
+from core.infra.logger import get_logger, timed
+from core.infra.metrics import metrics
 
 log = get_logger("vector_store")
-
-from typing import Any
 
 # ─── Singletons ──────────────────────────────────────────────
 _client: Any = None
 _collection: Any = None
+_init_lock = threading.Lock()
 
 
 def get_collection():
-    """Initialises (once) and returns the persistent ChromaDB collection.
+    """Initialises (once, thread-safe) and returns the persistent ChromaDB collection.
 
     Creates the data directory and collection on first call.
     Subsequent calls return the cached reference.
     """
     global _client, _collection
     if _collection is None:
-        os.makedirs(CHROMA_DB_PATH, exist_ok=True)
-        _client = chromadb.PersistentClient(
-            path=CHROMA_DB_PATH,
-            settings=Settings(anonymized_telemetry=False),
-        )
-        _collection = _client.get_or_create_collection(
-            name=COLLECTION_NAME,
-            metadata={"hnsw:space": "cosine"},
-        )
-        log.info(
-            "ChromaDB collection '%s' ready (%d vectors)",
-            COLLECTION_NAME,
-            _collection.count(),
-        )
+        with _init_lock:
+            if _collection is None:
+                os.makedirs(CHROMA_DB_PATH, exist_ok=True)
+                _client = chromadb.PersistentClient(
+                    path=CHROMA_DB_PATH,
+                    settings=Settings(anonymized_telemetry=False),
+                )
+                _collection = _client.get_or_create_collection(
+                    name=COLLECTION_NAME,
+                    metadata={"hnsw:space": "cosine"},
+                )
+                log.info(
+                    "ChromaDB collection '%s' ready (%d vectors)",
+                    COLLECTION_NAME,
+                    _collection.count(),
+                )
     return _collection
 
 
