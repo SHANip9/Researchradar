@@ -966,7 +966,12 @@ with tab_evals:
     tracker = st.session_state.ragas_tracker
     summary = tracker.get_summary()
     r1, r2, r3, r4, r5 = st.columns(5)
-    r1.metric("Avg Composite Score", f"{summary['avg_ragas_score']}/100", f"{summary['count']} evaluated")
+    r1.metric(
+        "Avg Composite Score",
+        f"{summary['avg_ragas_score']}/100",
+        f"{summary['count']} evaluated",
+        delta_color="off",
+    )
     r2.metric("Faithfulness (proxy)", f"{summary['avg_faithfulness']}%")
     r3.metric("Answer Relevance (proxy)", f"{summary['avg_answer_relevance']}%")
     r4.metric("Context Precision (proxy)", f"{summary['avg_context_precision']}%")
@@ -984,25 +989,44 @@ with tab_evals:
                 latest.get("context_precision", 0.0) * 100,
                 latest.get("context_recall", 0.0) * 100,
             ]
+            fig_radar = go.Figure()
+            fig_radar.add_trace(go.Scatterpolar(
+                r=values + [values[0]],
+                theta=categories + [categories[0]],
+                fill="toself",
+                line=dict(color="#3b82f6", width=2),
+                fillcolor="rgba(59, 130, 246, 0.28)",
+            ))
+            fig_radar.update_layout(
+                polar=dict(
+                    bgcolor="#161b22",
+                    radialaxis=dict(
+                        visible=True,
+                        range=[0, 100],
+                        tickvals=[25, 50, 75, 100],
+                        tickfont=dict(color="#8b949e", size=10),
+                        gridcolor="#30363d",
+                        linecolor="#30363d",
+                    ),
+                    angularaxis=dict(
+                        tickfont=dict(color="#c9d1d9", size=11),
+                        gridcolor="#30363d",
+                        linecolor="#30363d",
+                    ),
+                ),
+                font=dict(color="#c9d1d9"),
+                paper_bgcolor="rgba(0,0,0,0)",
+                plot_bgcolor="rgba(0,0,0,0)",
+                margin=dict(l=45, r=45, t=25, b=25),
+                height=310,
+                showlegend=False,
+            )
+            st.plotly_chart(fig_radar, use_container_width=True)
         else:
-            values = [0.0, 0.0, 0.0, 0.0]
-            st.caption("No responses evaluated in this session yet.")
-
-        fig_radar = go.Figure()
-        fig_radar.add_trace(go.Scatterpolar(
-            r=values + [values[0]], theta=categories + [categories[0]],
-            fill="toself", line=dict(color="#3b82f6", width=2),
-            fillcolor="rgba(59, 130, 246, 0.22)",
-        ))
-        fig_radar.update_layout(
-            polar=dict(
-                radialaxis=dict(visible=True, range=[0, 100], tickfont=dict(color="#8b949e"), gridcolor="#30363d"),
-                angularaxis=dict(tickfont=dict(color="#c9d1d9", size=11), gridcolor="#30363d"),
-            ),
-            paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
-            margin=dict(l=30, r=30, t=20, b=20), height=310, showlegend=False,
-        )
-        st.plotly_chart(fig_radar, use_container_width=True)
+            st.info(
+                "No responses evaluated yet. Ask a question in **Research** and click "
+                "**Run proxy eval** (or enable **Auto-run proxy evals** in the sidebar)."
+            )
 
     with col_trends:
         st.markdown("##### Session Score Trend")
@@ -1066,7 +1090,12 @@ with tab_health:
     mc4.metric("Error Rate", f"{health_stat['error_rate_pct']}%")
 
     rm1, rm2, rm3, rm4 = st.columns(4)
-    rm1.metric("Session Eval Avg", f"{ragas_stat['avg_ragas_score']}/100", f"{ragas_stat['count']} evaluated")
+    rm1.metric(
+        "Session Eval Avg",
+        f"{ragas_stat['avg_ragas_score']}/100",
+        f"{ragas_stat['count']} evaluated",
+        delta_color="off",
+    )
     rm2.metric("Faithfulness (proxy)", f"{ragas_stat['avg_faithfulness']}%")
     rm3.metric("Context Precision (proxy)", f"{ragas_stat['avg_context_precision']}%")
     rm4.metric("High-Faithfulness Share (>=85%)", f"{ragas_stat['high_faithfulness_rate']}%")
