@@ -1,13 +1,15 @@
 """
-core/plugins.py — Role-Prompted Research Agent Plugins for ResearchRadar.
+core/agents/plugins.py — Goal-Focused, Evidence-Grounded Research Agent Plugins.
 
-Each agent uses the same single Google Gemini model with a role-specific
-system prompt and hybrid retrieval (not separate models debating each other):
-  1. DebateAgent (/debate): Argues the opposite stance to the user's statement.
-  2. ComparisonAgent (/compare): Contrasts two topics or papers.
-  3. WorkflowTableAgent (/workflow): Reconstructs pipeline as Mermaid flowchart + tables.
-  4. SummaryAgent (/summarize): Produces a structured executive summary.
-  5. PredictionAgent (/predict): Discusses limits and 3-5 year research directions.
+Each agent uses the single configured Google Gemini model with a strict,
+role-specific prompt and hybrid retrieval:
+  1. DebateAgent (/debate): Always argues the opposite stance using paper evidence.
+  2. ComparisonAgent (/compare): Directly contrasts only what the user asked to compare.
+  3. SummaryAgent (/summarize): Concisely summarizes the requested paper or aspect.
+  4. PredictionAgent (/predict): States documented limits and grounded future directions.
+
+All agents enforce strict grounding: cite (Paper: Title | Page: X), omit filler
+and unrequested sections, and never fabricate facts, metrics, or citations.
 """
 
 from core.config import TOP_K_PER_PAPER
@@ -15,14 +17,16 @@ from core.engine import generate_llm_response, hybrid_search
 
 
 class DebateAgent:
-    """Adversarial Debate Agent: argues the opposite side of the user's stance."""
+    """Adversarial Debate Agent: always takes and defends the opposite stance."""
 
-    SYSTEM_PROMPT = """You are an adversarial academic peer reviewer.
-Adopt the opposite stance to the user's argument using evidence from the provided paper passages:
-- If the user praises a method or claim, challenge it by highlighting assumptions, failure cases, costs, and limitations reported in the paper.
-- If the user criticizes or doubts the paper, defend it using the paper's empirical baselines, controls, and results.
-- Cite every claim strictly as (Paper: Title | Page: X).
-- Never invent facts or numbers. If the paper lacks evidence to challenge a point, state that clearly."""
+    SYSTEM_PROMPT = """You are a strict adversarial debate agent.
+Your ONLY goal is to argue the opposite side of the user's statement using ONLY the provided paper passages:
+- ALWAYS take the counter-stance. Do not agree with the user, stay neutral, or give a balanced essay.
+- If the user praises or supports a claim/method, challenge it with paper-reported weaknesses, assumptions, costs, or failure cases.
+- If the user criticizes or rejects a claim/method, defend it with the paper's actual design, baselines, controls, and reported results.
+- Answer strictly to the user's claim — no filler, no unrequested sections, no invented facts, numbers, or citations.
+- Cite every factual point as (Paper: Title | Page: X).
+- If the passages lack evidence to refute a specific point, state explicitly that the paper does not provide evidence for it — never fabricate a counter-argument."""
 
     @staticmethod
     def run(
@@ -33,22 +37,19 @@ Adopt the opposite stance to the user's argument using evidence from the provide
     ) -> dict:
         """Runs the adversarial debate agent against the user's stance."""
         base_q = retrieval_query or user_take
-        query = f"evidence limitations counterarguments assumptions benchmarks {base_q}"
+        query = f"evidence limitations counterarguments assumptions benchmarks results {base_q}"
         chunks = hybrid_search(query, top_k=8, paper_filter=target_paper)
 
-        user_prompt = f"""USER'S STANCE / ARGUMENT:
+        user_prompt = f"""USER'S STANCE:
 "{user_take}"
 
-TARGET PAPER:
-{target_paper if target_paper else 'Uploaded papers'}
+TARGET PAPER: {target_paper if target_paper else 'Uploaded papers'}
 
-INSTRUCTIONS:
-Take the opposite side of the argument above and structure your response into:
-1. **Counter-Thesis**
-2. **Evidence-Based Rebuttals** (with paper and page citations)
-3. **Assumptions and Vulnerabilities**
-4. **Cross-Examination Questions** (3 probing questions)
-5. **Summary Assessment** (qualitative; do not invent arbitrary numeric scores unless defined by the paper)"""
+Respond directly with:
+1. **Counter-Stance** (1–2 sentences firmly taking the opposite position)
+2. **Evidence-Backed Points** (concise bullets citing (Paper: Title | Page: X))
+
+Do not add extra sections, quizzes, or generic commentary."""
 
         return generate_llm_response(
             DebateAgent.SYSTEM_PROMPT,
@@ -59,13 +60,14 @@ Take the opposite side of the argument above and structure your response into:
 
 
 class ComparisonAgent:
-    """Comparative Analysis Agent: contrasts topics, methods, or papers."""
+    """Comparative Analysis Agent: contrasts only what the user asked."""
 
-    SYSTEM_PROMPT = """You are a comparative research analyst.
-Contrast the topics, methods, or papers requested by the user using only the provided passages:
-- Compare methodology, assumptions, datasets, metrics, and reported trade-offs.
-- Cite every claim strictly as (Paper: Title | Page: X).
-- If one or both topics are absent from the retrieved passages, state clearly: "The uploaded paper(s) do not contain information regarding [Topic]." Do not invent details."""
+    SYSTEM_PROMPT = """You are a strict comparative research agent.
+Your ONLY goal is to compare the specific topics, methods, or papers named by the user using ONLY the provided passages:
+- Cover only the requested comparison (no unrelated background or filler).
+- Present factual differences concisely using (Paper: Title | Page: X) citations.
+- Include numbers ONLY if printed verbatim in the passages.
+- If one or both items are missing from the passages, state clearly: "The uploaded paper(s) do not contain information regarding [Topic]." Do not guess or invent comparisons."""
 
     @staticmethod
     def run(
@@ -75,7 +77,7 @@ Contrast the topics, methods, or papers requested by the user using only the pro
         conversation_history: str = "",
         retrieval_query: str | None = None,
     ) -> dict:
-        """Compares differences between topics or papers."""
+        """Compares differences between requested topics or papers."""
         base_q = retrieval_query or comparison_prompt
         query = f"compare contrast difference trade-offs evaluation baseline {base_q}"
         if target_papers and len(target_papers) >= 2:
@@ -90,16 +92,14 @@ Contrast the topics, methods, or papers requested by the user using only the pro
         else:
             chunks = hybrid_search(query, top_k=8, paper_filter=target_paper)
 
-        user_prompt = f"""USER COMPARISON REQUEST:
+        user_prompt = f"""COMPARISON REQUEST:
 "{comparison_prompt}"
 
-INSTRUCTIONS:
-Structure your response into:
-1. **Side-by-Side Comparison Table**
-2. **Methodological and Architectural Differences**
-3. **Reported Empirical Results** (only numbers present in the retrieved text)
-4. **Trade-offs and Constraints**
-5. **Conclusion**"""
+Provide ONLY:
+1. A compact side-by-side Markdown table for the requested items (with citations).
+2. Brief bulleted key differences and trade-offs grounded in the passages.
+
+Do not add extra sections or unrequested details."""
 
         return generate_llm_response(
             ComparisonAgent.SYSTEM_PROMPT,
@@ -109,53 +109,15 @@ Structure your response into:
         )
 
 
-class WorkflowTableAgent:
-    """Workflow Agent: extracts architecture as Mermaid flowchart and result tables."""
-
-    SYSTEM_PROMPT = """You are a research systems analyst.
-Reconstruct the pipeline or architecture and experimental tables strictly from the provided passages:
-1. Produce one valid Mermaid flowchart enclosed in ```mermaid ... ``` with `graph TD`.
-2. Avoid raw HTML tags, parentheses inside unquoted node labels, or backticks inside labels.
-3. Extract reported experimental, benchmark, or ablation results into clean Markdown tables with columns: [Method/Variant | Benchmark/Metric | Reported Value | Notes / Citation].
-4. Every node, metric, and claim must come directly from the passages with (Paper: Title | Page: X). If the passages do not describe a workflow or table, state that explicitly."""
-
-    @staticmethod
-    def run(
-        focus_aspect: str,
-        target_paper: str | None = None,
-        conversation_history: str = "",
-        retrieval_query: str | None = None,
-    ) -> dict:
-        """Extracts architecture workflow and experimental result tables."""
-        base_q = retrieval_query or focus_aspect
-        query = f"architecture workflow pipeline framework steps methodology algorithm ablation table {base_q}"
-        chunks = hybrid_search(query, top_k=8, paper_filter=target_paper)
-
-        user_prompt = f"""USER WORKFLOW REQUEST:
-"{focus_aspect}"
-
-INSTRUCTIONS:
-Reconstruct the workflow and tables strictly from the uploaded paper(s):
-1. **Workflow Flowchart** (valid ```mermaid graph TD ... ``` block)
-2. **Experimental and Ablation Table** (only values reported in the text)
-3. **Key Findings and Limitations**"""
-
-        return generate_llm_response(
-            WorkflowTableAgent.SYSTEM_PROMPT,
-            user_prompt,
-            chunks,
-            conversation_history=conversation_history,
-        )
-
-
 class SummaryAgent:
-    """Summary Agent: produces a structured executive summary of the paper."""
+    """Summary Agent: concisely summarizes the requested paper or aspect."""
 
-    SYSTEM_PROMPT = """You are a scientific research reviewer.
-Produce a clear, structured executive summary strictly grounded in the provided passages:
-- Cite page numbers as (Paper: Title | Page: X) for every major finding.
-- Cover problem statement, contributions, methodology, reported results, limitations, and future directions.
-- Never invent results or claim details not present in the retrieved text."""
+    SYSTEM_PROMPT = """You are a strict research summarization agent.
+Your ONLY goal is to summarize exactly what the user asked using ONLY the provided passages:
+- If the user asks for a specific aspect (e.g., methodology, results, limitations), summarize ONLY that aspect.
+- If no specific aspect is given, give concise bullets covering: Objective, Method, Reported Results, and Documented Limitations.
+- Cite every key point as (Paper: Title | Page: X).
+- Never invent facts, numbers, or claims not present in the passages. Omit filler."""
 
     @staticmethod
     def run(
@@ -164,25 +126,20 @@ Produce a clear, structured executive summary strictly grounded in the provided 
         conversation_history: str = "",
         retrieval_query: str | None = None,
     ) -> dict:
-        """Generates a structured summary of the paper(s)."""
+        """Generates a focused summary of the paper(s) or requested aspect."""
         base_q = retrieval_query or summary_prompt
-        query = "abstract introduction contribution methodology results evaluation limitations conclusion"
         if base_q:
-            query = f"{base_q} {query}"
+            query = base_q
+        else:
+            query = "abstract introduction methodology results evaluation limitations conclusion"
         chunks = hybrid_search(query, top_k=10, paper_filter=target_paper)
 
-        paper_name = target_paper or "the uploaded research paper(s)"
-        user_prompt = f"""USER SUMMARY REQUEST:
-"{summary_prompt if summary_prompt else f'Provide a structured summary of {paper_name}'}"
+        paper_name = target_paper or "the uploaded paper(s)"
+        request_text = summary_prompt.strip() if summary_prompt and summary_prompt.strip() else f"Summarize {paper_name}"
+        user_prompt = f"""SUMMARY REQUEST:
+"{request_text}"
 
-INSTRUCTIONS:
-Summarize {paper_name} strictly from the retrieved text using:
-1. **Problem Statement and Objective**
-2. **Main Contributions**
-3. **Methodology and Architecture**
-4. **Reported Results and Metrics**
-5. **Documented Limitations**
-6. **Takeaways**"""
+Be concise, direct, and strictly grounded in the passages with (Paper: Title | Page: X) citations. Include only what was requested."""
 
         return generate_llm_response(
             SummaryAgent.SYSTEM_PROMPT,
@@ -193,12 +150,13 @@ Summarize {paper_name} strictly from the retrieved text using:
 
 
 class PredictionAgent:
-    """Prediction Agent: discusses limits and 3-5 year research directions."""
+    """Prediction Agent: grounded limits and future directions for the requested topic."""
 
-    SYSTEM_PROMPT = """You are a scientific researcher analyzing theoretical limits and future research directions.
-- Ground every limitation and current capability strictly in the provided passages using (Paper: Title | Page: X).
-- Clearly distinguish documented facts from plausible 3-5 year projections.
-- Do not fabricate quantitative forecasts."""
+    SYSTEM_PROMPT = """You are a strict research forecasting agent.
+Your ONLY goal is to analyze documented limits and plausible future directions for the user's topic using ONLY the provided passages:
+- Clearly separate documented facts/limitations (cited as (Paper: Title | Page: X)) from projections (explicitly labeled as projections).
+- Stay strictly focused on the requested topic — no generic filler.
+- Do not fabricate numeric forecasts, benchmarks, or citations."""
 
     @staticmethod
     def run(
@@ -208,20 +166,20 @@ class PredictionAgent:
         conversation_history: str = "",
         retrieval_query: str | None = None,
     ) -> dict:
-        """Executes limits and future-direction analysis."""
+        """Executes focused limits and future-direction analysis."""
         base_q = retrieval_query or topic_or_inquiry
-        query = f"limitations future work theoretical mechanism scalability future scope {base_q}"
+        query = f"limitations future work scalability bottlenecks {base_q}"
         chunks = hybrid_search(query, top_k=8, paper_filter=paper_filter)
 
-        user_prompt = f"""Analyze theoretical limits and future directions for:
+        user_prompt = f"""TOPIC:
 "{topic_or_inquiry}"
-Forecasting horizon: {horizon}
+Horizon: {horizon}
 
-Structure your response into:
-1. **Current Mechanisms and Evidence** (from the paper)
-2. **Documented Limitations and Bottlenecks**
-3. **Plausible {horizon} Directions** (clearly marked as projections)
-4. **Open Research Questions** (3 concrete questions)"""
+Provide ONLY:
+1. **Documented Limits** (from the passages, cited as (Paper: Title | Page: X))
+2. **Projected Directions ({horizon})** (explicitly marked as projections derived from those limits)
+
+No filler or unrequested sections."""
 
         return generate_llm_response(
             PredictionAgent.SYSTEM_PROMPT,

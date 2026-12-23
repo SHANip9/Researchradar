@@ -1,14 +1,13 @@
 """
-core/agents/workflow/renderer.py — Interactive Streamlit Workflow Card Renderer.
+core/agents/workflow/renderer.py — Focused Workflow Card Renderer.
 
-Displays validated workflow payloads with:
-  - Header metadata (paper, intent type, component/edge counts, validation state)
-  - Four tabs: Overview | Detailed | Evidence | JSON
-  - Safe Mermaid.js rendering (html.escape + securityLevel: 'strict') with
-    client-side SVG, PNG, and Fullscreen buttons
-  - Native .mmd and .json download buttons
-  - Collapsible objective, component breakdown, supporting evidence, missing
-    details, figure-reference notices, and reported experimental tables
+Shows only the workflow diagram cleanly by default:
+  - Compact 1-line header (model/method name, intent, validation status)
+  - Four focused tabs: Overview | Detailed | Evidence | JSON
+  - Overview & Detailed display ONLY the interactive diagram (SVG/PNG/Fullscreen)
+  - Evidence holds source chunks, full-name node buttons (linked to Evidence Panel),
+    objective, component table, missing/figure notices, and reported results
+  - JSON holds the validated graph JSON plus .mmd / .json download buttons
 """
 
 import html
@@ -112,7 +111,7 @@ def render_workflow_card(
     key_prefix: str = "wf",
     on_select_evidence=None,
 ) -> None:
-    """Renders the full structured Workflow Intelligence panel inside chat."""
+    """Renders a clean diagram-first workflow card with details tucked into tabs."""
     graph = workflow_data.get("workflow", {})
     paper_id = sanitize_html(workflow_data.get("paper_id", "Paper"))
     paper_title = sanitize_html(workflow_data.get("paper_title", paper_id))
@@ -128,25 +127,16 @@ def render_workflow_card(
     n_edges = topology.get("edge_count", len(graph.get("edges", [])))
     val_status = "Validated" if validation.get("valid") else "Partially validated"
     val_color = PALETTE["green"] if validation.get("valid") else PALETTE["amber"]
-    repairs = validation.get("repair_attempts", 0)
-    pruned_note = " | Unsupported items omitted" if validation.get("pruned_unsupported") else ""
 
     st.markdown(
         f"""
-        <div class="panel-card" style="border-left: 3px solid {PALETTE["teal"]}; margin-bottom: 10px;">
-            <div style="font-size: 0.72rem; color: {PALETTE["text_muted"]}; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em;">
-                Workflow Intelligence
-            </div>
-            <div style="font-size: 1.05rem; font-weight: 700; color: {PALETTE["text_primary"]}; margin: 2px 0;">
+        <div class="panel-card" style="border-left: 3px solid {PALETTE["teal"]}; padding: 12px 16px; margin-bottom: 10px;">
+            <div style="font-size: 1.02rem; font-weight: 700; color: {PALETTE["text_primary"]};">
                 {sanitize_html(graph.get("model_name", "Proposed Method"))} — {intent_label}
             </div>
-            <div style="font-size: 0.82rem; color: {PALETTE["text_muted"]};">
-                Paper: <strong style="color:{PALETTE["text_secondary"]};">{paper_title}</strong> ·
-                Components: <strong style="color:{PALETTE["text_secondary"]};">{n_nodes}</strong> ·
-                Edges: <strong style="color:{PALETTE["text_secondary"]};">{n_edges}</strong> ·
-                Subqueries: <strong style="color:{PALETTE["text_secondary"]};">{workflow_data.get("subqueries_count", 0)}</strong> ·
-                Status: <strong style="color:{val_color};">{val_status}</strong>
-                (repairs: {repairs}{pruned_note})
+            <div style="font-size: 0.80rem; color: {PALETTE["text_muted"]}; margin-top: 2px;">
+                {paper_title} · {n_nodes} nodes · {n_edges} edges ·
+                <strong style="color:{val_color};">{val_status}</strong>
             </div>
         </div>
         """,
@@ -157,71 +147,22 @@ def render_workflow_card(
 
     with t_over:
         render_mermaid_interactive(mermaid_overview, diagram_id=f"{key_prefix}_ov", height=420)
-        with st.expander("View overview Mermaid source"):
-            st.code(mermaid_overview, language="mermaid")
 
     with t_det:
         render_mermaid_interactive(mermaid_detailed, diagram_id=f"{key_prefix}_det", height=480)
-        with st.expander("View detailed Mermaid source"):
-            st.code(mermaid_detailed, language="mermaid")
 
     with t_ev:
-        ev_rows = [
-            {
-                "ID": c.get("evidence_id", ""),
-                "Page": c.get("page", 1),
-                "Section": c.get("section", "General"),
-                "Final Score": f"{c.get('score_final', 0.0):.3f}" if c.get("score_final") is not None else "N/A",
-                "SubQ Hits": c.get("subquery_hits", 0),
-                "Excerpt": " ".join(c.get("text", "").split())[:180],
-            }
-            for c in chunks
-        ]
-        if ev_rows:
-            st.dataframe(pd.DataFrame(ev_rows), use_container_width=True, hide_index=True)
-        else:
-            st.info("No evidence chunks attached.")
+        if graph.get("objective"):
+            st.markdown(f"**Objective:** {graph['objective']}")
 
-    with t_json:
-        json_text = json.dumps(graph, indent=2)
-        st.code(json_text, language="json")
-
-    # Download buttons
-    json_str = json.dumps(graph, indent=2)
-    dl1, dl2 = st.columns(2)
-    with dl1:
-        st.download_button(
-            "Download Mermaid (.mmd)",
-            data=mermaid_detailed,
-            file_name=f"{key_prefix}_workflow.mmd",
-            mime="text/plain",
-            key=f"dl_mmd_{key_prefix}",
-            use_container_width=True,
-        )
-    with dl2:
-        st.download_button(
-            "Download Workflow JSON (.json)",
-            data=json_str,
-            file_name=f"{key_prefix}_workflow.json",
-            mime="application/json",
-            key=f"dl_json_{key_prefix}",
-            use_container_width=True,
-        )
-
-    # Structured expandable details
-    if graph.get("objective"):
-        with st.expander("Research Objective", expanded=False):
-            st.write(graph["objective"])
-
-    if graph.get("nodes"):
-        if on_select_evidence is not None:
-            st.caption("Inspect node source passage in the Evidence panel:")
+        if graph.get("nodes") and on_select_evidence is not None:
+            st.caption("Click a node to view its supporting passage in the Evidence panel:")
             ev_map = {str(c.get("evidence_id", "")).upper(): c for c in chunks if c.get("evidence_id")}
             node_list = graph["nodes"]
-            cols = st.columns(min(4, len(node_list)))
+            cols = st.columns(min(2, len(node_list)))
             for n_idx, node in enumerate(node_list):
                 nid = node.get("id", f"N{n_idx + 1}")
-                nlabel = f"{nid}: {str(node.get('name', ''))[:16]}"
+                nlabel = f"{nid}: {str(node.get('name', 'Component'))}"
                 with cols[n_idx % len(cols)]:
                     if st.button(nlabel, key=f"node_btn_{key_prefix}_{nid}", use_container_width=True):
                         ev_ids = [str(e).upper() for e in node.get("evidence", [])]
@@ -238,47 +179,83 @@ def render_workflow_card(
                                 "text": matched_chunk.get("text", ""),
                             })
 
-        with st.expander("Component-wise Explanation", expanded=False):
-            node_rows = [
-                {
-                    "ID": n.get("id", ""),
-                    "Component": n.get("name", ""),
-                    "Type": n.get("type", ""),
-                    "Description": n.get("description", ""),
-                    "Evidence": ", ".join(n.get("evidence", [])),
-                }
-                for n in graph["nodes"]
-            ]
-            st.dataframe(pd.DataFrame(node_rows), use_container_width=True, hide_index=True)
+        if graph.get("nodes"):
+            with st.expander("Component Breakdown", expanded=False):
+                node_rows = [
+                    {
+                        "ID": n.get("id", ""),
+                        "Component": n.get("name", ""),
+                        "Type": n.get("type", ""),
+                        "Description": n.get("description", ""),
+                        "Evidence": ", ".join(n.get("evidence", [])),
+                    }
+                    for n in graph["nodes"]
+                ]
+                st.dataframe(pd.DataFrame(node_rows), use_container_width=True, hide_index=True)
 
-    missing = graph.get("missing_information", [])
-    if missing or figure_refs:
-        with st.expander("Missing Architectural Details & Figure Notices", expanded=False):
-            if figure_refs:
-                st.caption(
-                    f"Referenced figures detected in text: {', '.join(figure_refs)}. "
-                    "Text-only PDF extraction cannot inspect embedded diagrams directly."
-                )
-            for m in missing:
-                st.write(f"- {m}")
+        ev_rows = [
+            {
+                "ID": c.get("evidence_id", ""),
+                "Page": c.get("page", 1),
+                "Section": c.get("section", "General"),
+                "Final Score": f"{c.get('score_final', 0.0):.3f}" if c.get("score_final") is not None else "N/A",
+                "Excerpt": " ".join(c.get("text", "").split())[:180],
+            }
+            for c in chunks
+        ]
+        if ev_rows:
+            with st.expander("Supporting Passages", expanded=False):
+                st.dataframe(pd.DataFrame(ev_rows), use_container_width=True, hide_index=True)
+        else:
+            st.info("No evidence chunks attached.")
 
-    exp_results = graph.get("experimental_results", [])
-    if exp_results:
-        with st.expander("Experimental Results (Reported in Paper)", expanded=False):
-            res_rows = [
-                {
-                    "Variant": r.get("variant", ""),
-                    "Metric": r.get("metric", ""),
-                    "Value": r.get("value", ""),
-                    "Notes": r.get("notes", ""),
-                    "Evidence": ", ".join(r.get("evidence", [])),
-                }
-                for r in exp_results
-            ]
-            st.dataframe(pd.DataFrame(res_rows), use_container_width=True, hide_index=True)
+        missing = graph.get("missing_information", [])
+        if missing or figure_refs:
+            with st.expander("Missing Details & Figure Notices", expanded=False):
+                if figure_refs:
+                    st.caption(
+                        f"Referenced figures detected in text: {', '.join(figure_refs)}. "
+                        "Text-only PDF extraction cannot inspect embedded diagrams directly."
+                    )
+                for m in missing:
+                    st.write(f"- {m}")
 
-    warnings = validation.get("warnings", [])
-    if warnings:
-        with st.expander("Graph Validation Notes", expanded=False):
-            for w in warnings:
-                st.caption(f"- {w}")
+        exp_results = graph.get("experimental_results", [])
+        if exp_results:
+            with st.expander("Reported Experimental Results", expanded=False):
+                res_rows = [
+                    {
+                        "Variant": r.get("variant", ""),
+                        "Metric": r.get("metric", ""),
+                        "Value": r.get("value", ""),
+                        "Notes": r.get("notes", ""),
+                        "Evidence": ", ".join(r.get("evidence", [])),
+                    }
+                    for r in exp_results
+                ]
+                st.dataframe(pd.DataFrame(res_rows), use_container_width=True, hide_index=True)
+
+    with t_json:
+        json_text = json.dumps(graph, indent=2)
+        dl1, dl2 = st.columns(2)
+        with dl1:
+            st.download_button(
+                "Download Mermaid (.mmd)",
+                data=mermaid_detailed,
+                file_name=f"{key_prefix}_workflow.mmd",
+                mime="text/plain",
+                key=f"dl_mmd_{key_prefix}",
+                use_container_width=True,
+            )
+        with dl2:
+            st.download_button(
+                "Download Workflow JSON (.json)",
+                data=json_text,
+                file_name=f"{key_prefix}_workflow.json",
+                mime="application/json",
+                key=f"dl_json_{key_prefix}",
+                use_container_width=True,
+            )
+        st.code(json_text, language="json")
+        with st.expander("Mermaid source (.mmd)", expanded=False):
+            st.code(mermaid_detailed, language="mermaid")

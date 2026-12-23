@@ -279,7 +279,7 @@ def render_assistant_message(msg: dict, msg_index: int = 0) -> None:
             )
         else:
             render_content_with_visual_mermaid(msg.get("content", ""))
-        render_clickable_citations(msg.get("citations", []), msg.get("chunks", []), msg_index)
+            render_clickable_citations(msg.get("citations", []), msg.get("chunks", []), msg_index)
         render_ragas_scorecard(msg.get("ragas"), msg=msg, msg_index=msg_index)
 
 
@@ -335,11 +335,12 @@ def _stream_qa_answer(
     _load_reranker_cached()
     chunks = hybrid_search(retrieval_query, top_k=7, paper_filter=effective_filter)
 
-    system_prompt = """You are ResearchRadar, a document-grounded research assistant.
-STRICT GROUNDING RULES:
-1. Answer the user's question directly using ONLY the provided context passages.
-2. Cite every factual claim using: (Paper: Title | Page: X).
-3. If the context does not contain the answer, state explicitly: "The uploaded paper(s) do not contain information to address this question." Do not guess or invent details."""
+    system_prompt = """You are ResearchRadar, a strict document-grounded research assistant.
+RULES:
+1. Answer ONLY the specific question asked, concisely and directly — no filler or unrequested sections.
+2. Use ONLY the provided context passages. Never use outside assumptions or invent facts, numbers, or citations.
+3. Cite every factual claim as (Paper: Title | Page: X).
+4. If the passages do not answer the question, reply: "The uploaded paper(s) do not contain information to address this question." """
 
     stream_meta: dict = {}
 
